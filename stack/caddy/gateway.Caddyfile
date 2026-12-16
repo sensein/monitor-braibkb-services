@@ -1,0 +1,14 @@
+# Front door of the monitoring stack (port 3000): the admin page under /manage, Grafana for everything else.
+{
+	admin off
+	auto_https off
+}
+
+:3000 {
+	handle /manage* {
+		reverse_proxy registry:9106
+	}
+	handle {
+		reverse_proxy grafana:3000
+	}
+}

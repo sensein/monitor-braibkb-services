@@ -75,7 +75,7 @@
    "targets": [],
    "options": {
     "mode": "html",
-    "content": "<div style=\"display:flex;align-items:center;gap:16px;height:100%\"><img src=\"/public/img/brainkb/logo-light.png\" alt=\"BrainKB\" style=\"height:56px\"><div><div style=\"font-size:20px;font-weight:600\">BrainKB service status</div><div style=\"opacity:.75\">Live health of BrainKB services. <b style=\"color:#6a4ce2\">Maintenance</b> is planned work (upgrades, instance changes) and is not counted as downtime. Drag across any chart to zoom; use the time picker for minutes to 90 days.</div></div></div>"
+    "content": "<div style=\"display:flex;align-items:center;gap:16px;height:100%\"><img src=\"/public/img/brainkb/logo-light.png\" alt=\"BrainKB\" style=\"height:56px\"><div><div style=\"font-size:20px;font-weight:600\">BrainKB service status</div><div style=\"opacity:.75\">Live health of BrainKB services. <b style=\"color:#6a4ce2\">Maintenance</b> is planned work (upgrades, instance changes) and is not counted as downtime. Drag across any chart to zoom; use the time picker for minutes to 90 days.</div></div><a href=\"/manage/\" target=\"_self\" style=\"margin-left:auto;border:1px solid #257de0;color:#257de0;border-radius:4px;padding:6px 14px;text-decoration:none;font-weight:500;white-space:nowrap\">Manage services</a></div>"
    },
    "transparent": true
   },

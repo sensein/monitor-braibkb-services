@@ -42,10 +42,15 @@ services:
       REGISTRY_SSM: ${REGISTRY_SSM:-auto}
       REGISTRY_SSM_PATH: ${REGISTRY_SSM_PATH:-/brainkb/monitoring/services}
       REFRESH_SECONDS: ${REGISTRY_REFRESH_SECONDS:-30}
+      MANAGED_FILE: /managed/services.json      # services, visibility and maintenance set by admins on /manage
+      GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}   # /manage People: add accounts
+      SUPER_ADMINS: ${GRAFANA_USERS:-}          # from the deploy config; shown as fixed on /manage
+      GLOBUS_ENABLED: ${GLOBUS_ENABLED:-false}
     user: "0"
     volumes:
       - ${REGISTRY_DIR:-./registry.d}:/registry.d:ro
       - ${MONITORING_DATA:-./data}/targets:/targets
+      - ${MONITORING_DATA:-./data}/managed:/managed
     restart: unless-stopped
     logging: *logging
 
@@ -68,6 +73,25 @@ services:
       GF_SECURITY_DISABLE_GRAVATAR: "true"
       GF_SECURITY_COOKIE_SECURE: ${GRAFANA_COOKIE_SECURE:-false}
       GF_HELP_ENABLED: "false"
+      # Sign-in with Globus (when GLOBUS_CLIENT_ID is set). Only people who already have a Grafana account can
+      # sign in: super admins from GRAFANA_USERS, plus anyone an admin adds on /manage (People). Roles are kept
+      # in Grafana, not taken from Globus.
+      GF_AUTH_GENERIC_OAUTH_ENABLED: ${GLOBUS_ENABLED:-false}
+      GF_AUTH_GENERIC_OAUTH_NAME: Globus
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: ${GLOBUS_CLIENT_ID:-}
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ${GLOBUS_CLIENT_SECRET:-}
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile email
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: https://auth.globus.org/v2/oauth2/authorize
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: https://auth.globus.org/v2/oauth2/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: https://auth.globus.org/v2/oauth2/userinfo
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "false"
+      GF_AUTH_GENERIC_OAUTH_SKIP_ORG_ROLE_SYNC: "true"
+      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: email
+      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email
+      GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name
+      GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP: "true"     # links an existing account with the same email
+      GF_AUTH_DISABLE_LOGIN_FORM: ${GLOBUS_ENABLED:-false}   # with Globus, no password sign-in
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/etc/grafana/dashboards:ro
@@ -77,9 +101,18 @@ services:
       - ./grafana/brand/fav32.png:/usr/share/grafana/public/img/fav32.png:ro                 # browser tab
       - ./grafana/brand/apple-touch-icon.png:/usr/share/grafana/public/img/apple-touch-icon.png:ro
       - ${MONITORING_DATA:-./data}/grafana:/var/lib/grafana
+    depends_on: [prometheus]
+    restart: unless-stopped
+    logging: *logging
+
+  # Front door on GRAFANA_PORT: /manage goes to the admin page (registry), everything else to Grafana
+  gateway:
+    image: caddy:2.9
+    volumes:
+      - ./caddy/gateway.Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       - "${GRAFANA_BIND:-0.0.0.0}:${GRAFANA_PORT:-3000}:3000"
-    depends_on: [prometheus]
+    depends_on: [grafana, registry]
     restart: unless-stopped
     logging: *logging
 
@@ -95,6 +128,6 @@ services:
     ports:
       - "80:80"
       - "443:443"
-    depends_on: [grafana]
+    depends_on: [gateway]
     restart: unless-stopped
     logging: *logging

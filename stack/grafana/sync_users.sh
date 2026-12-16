@@ -2,7 +2,7 @@
 # Creates Grafana sign-in users from a list, with generated passwords kept in AWS Secrets Manager.
 #
 #   GRAFANA_USERS   "alice@example.org:Admin, bob@example.org:Editor, carol@example.org"   (role: Admin, Editor or
-#                   Viewer; default Editor). The login is the email address.
+#                   Viewer; default Admin). The login is the email address.
 #   USERS_SECRET    Secrets Manager secret holding {"email": "password", ...}; new passwords are added to it
 #   GRAFANA_URL     default http://127.0.0.1:3000
 #   GRAFANA_ADMIN_PASSWORD
@@ -23,7 +23,7 @@ changed=0
 api() { curl -fsS -u "$AUTH" -H 'Content-Type: application/json' "$@"; }
 
 for item in $(echo "$GRAFANA_USERS" | tr ',;' '  '); do
-  email=${item%%:*}; role=Editor
+  email=${item%%:*}; role=Admin
   [[ "$item" == *:* ]] && role=${item#*:}
   case "$role" in Admin|Editor|Viewer) ;; *) echo "grafana users: $email: unknown role $role, using Editor"; role=Editor ;; esac
   id=$(api "$URL/api/users/lookup?loginOrEmail=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$email")" 2>/dev/null \

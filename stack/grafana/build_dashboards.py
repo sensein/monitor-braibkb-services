@@ -134,7 +134,9 @@ status = [
         '<div><div style="font-size:20px;font-weight:600">BrainKB service status</div>'
         '<div style="opacity:.75">Live health of BrainKB services. '
         '<b style="color:#6a4ce2">Maintenance</b> is planned work (upgrades, instance changes) and is not counted as '
-        'downtime. Drag across any chart to zoom; use the time picker for minutes to 90 days.</div></div></div>')},
+        'downtime. Drag across any chart to zoom; use the time picker for minutes to 90 days.</div></div>'
+        '<a href="/manage/" target="_self" style="margin-left:auto;border:1px solid #257de0;color:#257de0;border-radius:4px;'
+        'padding:6px 14px;text-decoration:none;font-weight:500;white-space:nowrap">Manage services</a></div>')},
           transparent=True),
 ]
 y += 3
@@ -321,6 +323,8 @@ _id = 0
 ALL = 'service=~".+"'
 STATE = f'brainkb:service_state{{{ALL}}}'
 y = 0
+# Only services an admin marked public (on /manage) reach the public page, even in its queries
+PUB_NAMED = '* on (service) group_left (name) brainkb_service_info{public="true"}'
 public = [
     panel("text", "", 0, y, 24, 3, [], options={"mode": "html", "content": (
         '<div style="display:flex;flex-direction:column;justify-content:center;height:100%">'
@@ -329,20 +333,20 @@ public = [
         '<b style="color:#6a4ce2">Maintenance</b> is planned work, not a failure, and is not counted as downtime.</div></div>')}, transparent=True),
 ]
 y += 3
-public.append(stat("Current status", 0, y, 24, 5, [q(f'{STATE} {NAMED}', "{{name}}", instant=True)],
+public.append(stat("Current status", 0, y, 24, 5, [q(f'{STATE} {PUB_NAMED}', "{{name}}", instant=True)],
                    mappings=STATE_MAP, color_mode="background", text_mode="value_and_name",
                    text={"titleSize": 18, "valueSize": 30}, orientation="horizontal", no_value="Checking...",
                    desc="Up, down, or maintenance (planned work). Checked every 30 seconds."))
 y += 5
 # Time since the state last changed (e.g. "up for 3 days"); before any change, since monitoring began
 SINCE = (f'((time() - max_over_time(timestamp(changes({STATE}[2m]) > 0)[30d:1m])) '
-         f'or (time() - min_over_time(timestamp({STATE})[30d:1m]))) {NAMED}')
+         f'or (time() - min_over_time(timestamp({STATE})[30d:1m]))) {PUB_NAMED}')
 public.append(stat("In its current state for", 0, y, 8, 5, [q(SINCE, "{{name}}", instant=True)],
                    unit="dtdurations", text_mode="value_and_name", orientation="horizontal",
                    text={"titleSize": 15, "valueSize": 24}, no_value="–",
                    desc="How long each service has been in the state shown above."))
 public.append(panel("gauge", "Uptime, last 30 days", 8, y, 8, 5,
-                    [q(f'avg_over_time(brainkb:service_up_counted{{{ALL}}}[30d]) * 100 {NAMED}', "{{name}}", instant=True)],
+                    [q(f'avg_over_time(brainkb:service_up_counted{{{ALL}}}[30d]) * 100 {PUB_NAMED}', "{{name}}", instant=True)],
                     "Share of health checks that passed. Planned maintenance is not counted.",
                     fieldConfig={"defaults": {"unit": "percent", "decimals": 2, "min": 90, "max": 100, "noValue": "–",
                                               "color": {"mode": "thresholds"},
@@ -351,13 +355,13 @@ public.append(panel("gauge", "Uptime, last 30 days", 8, y, 8, 5,
                              "showThresholdMarkers": False, "showThresholdLabels": False, "orientation": "auto",
                              "sizing": "auto", "minVizHeight": 75, "minVizWidth": 75}))
 public.append(stat("Downtime, last 30 days", 16, y, 8, 5,
-                   [q(f'sum_over_time((1 - brainkb:service_up_counted{{{ALL}}})[30d:1m]) * 60 {NAMED}', "{{name}}", instant=True)],
+                   [q(f'sum_over_time((1 - brainkb:service_up_counted{{{ALL}}})[30d:1m]) * 60 {PUB_NAMED}', "{{name}}", instant=True)],
                    unit="dtdurations", text_mode="value_and_name", orientation="horizontal",
                    text={"titleSize": 15, "valueSize": 24}, no_value="None", thresholds=[{"color": "text", "value": None}],
                    desc="Total time the health check failed, outside planned maintenance."))
 y += 5
 public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 6,
-                    [q(f'{STATE} {NAMED}', "{{name}}", interval="5m")],
+                    [q(f'{STATE} {PUB_NAMED}', "{{name}}", interval="5m")],
                     "Green up, red down, violet maintenance, gray no data.",
                     fieldConfig={"defaults": {"mappings": STATE_MAP, "color": {"mode": "thresholds"},
                                               "thresholds": {"mode": "absolute", "steps": [{"color": NODATA, "value": None}]},
@@ -369,7 +373,7 @@ public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 6,
 PUBLIC = dashboard("brainkb-public", "BrainKB status", public, [], "Public status of BrainKB services.")
 PUBLIC["refresh"] = "1m"
 PUBLIC["time"] = {"from": "now-30d", "to": "now"}
-PUBLIC["annotations"]["list"][1]["expr"] = 'brainkb:service_maintenance == 1'
+PUBLIC["annotations"]["list"][1]["expr"] = 'brainkb:service_maintenance == 1 and on (service) brainkb_service_info{public="true"}'
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)

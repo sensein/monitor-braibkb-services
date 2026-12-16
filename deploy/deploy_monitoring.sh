@@ -28,7 +28,9 @@ REPO=${REPO:-sensein/monitor-braibkb-services}
 REF=${REF:-main}
 REGISTRY_SSM_PATH=${REGISTRY_SSM_PATH:-/brainkb/monitoring/services}
 SETTINGS_SSM_PATH=${SETTINGS_SSM_PATH:-/brainkb/monitoring/settings}
-GRAFANA_USERS=${GRAFANA_USERS:-}             # "alice@example.org:Admin,bob@example.org:Editor" (default role Editor)
+GRAFANA_USERS=${GRAFANA_USERS:-}             # who may sign in: "alice@example.org:Admin,bob@example.org:Editor" (default Admin)
+GLOBUS_CLIENT_ID=${GLOBUS_CLIENT_ID:-}       # Globus app (app.globus.org/settings/developers): sign in with Globus
+GLOBUS_CLIENT_SECRET=${GLOBUS_CLIENT_SECRET:-}
 
 log() { printf '\033[1m[monitoring]\033[0m %s\n' "$*"; }
 out() { aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
@@ -57,6 +59,20 @@ zone_id() {
     d=${d#*.}
   done
   echo "no public Route 53 zone found for $DOMAIN" >&2; return 1
+}
+
+put_settings() {   # sign-in settings the instance reads at each update
+  if [ -n "$GRAFANA_USERS" ]; then
+    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/grafana-users" --type String --overwrite --value "$GRAFANA_USERS" >/dev/null
+  fi
+  if [ -n "$GLOBUS_CLIENT_ID" ] && [ -n "$GLOBUS_CLIENT_SECRET" ]; then
+    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/globus-client-id" --type String --overwrite --value "$GLOBUS_CLIENT_ID" >/dev/null
+    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/globus-client-secret" --type SecureString --overwrite --value "$GLOBUS_CLIENT_SECRET" >/dev/null
+    log "sign-in: Globus, for the emails in GRAFANA_USERS"
+  else
+    aws ssm delete-parameters --names "$SETTINGS_SSM_PATH/globus-client-id" "$SETTINGS_SSM_PATH/globus-client-secret" >/dev/null 2>&1 || true
+    log "sign-in: passwords (set GLOBUS_CLIENT_ID and GLOBUS_CLIENT_SECRET for Globus)"
+  fi
 }
 
 cmd_deploy() {
@@ -112,12 +128,7 @@ cmd_deploy() {
   local tarball="https://codeload.github.com/$REPO/tar.gz/$REF"
   curl -fsI "$tarball" >/dev/null || { echo "cannot download $tarball (is the repository public and $REF pushed?)" >&2; exit 1; }
 
-  # Sign-in users for the instance (it creates them and stores generated passwords in Secrets Manager)
-  if [ -n "$GRAFANA_USERS" ]; then
-    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/grafana-users" --type String --overwrite --value "$GRAFANA_USERS" >/dev/null
-  else
-    aws ssm delete-parameter --name "$SETTINGS_SSM_PATH/grafana-users" >/dev/null 2>&1 || true
-  fi
+  put_settings   # who may sign in, and the Globus client if configured
 
   log "stack $STACK_NAME: $INSTANCE_TYPE in $az, rule priority $RULE_PRIORITY, $DOMAIN"
   aws cloudformation deploy --stack-name "$STACK_NAME" --template-file monitoring-ec2.yaml \
@@ -169,9 +180,7 @@ cmd_update() {
   local sha boot pinned
   sha=$(git ls-remote "https://github.com/$REPO.git" "$REF" | awk 'NR==1 {print $1}')
   [ -n "$sha" ] || { echo "can't resolve $REPO@$REF" >&2; exit 1; }
-  if [ -n "$GRAFANA_USERS" ]; then
-    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/grafana-users" --type String --overwrite --value "$GRAFANA_USERS" >/dev/null
-  fi
+  put_settings
   boot=$(updater_script "https://codeload.github.com/$REPO/tar.gz/$REF" | base64 | tr -d '\n')
   pinned=$(updater_script "https://codeload.github.com/$REPO/tar.gz/$sha" | base64 | tr -d '\n')
   log "updating the instance from $REPO at ${sha:0:7}"
