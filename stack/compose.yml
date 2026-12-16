@@ -73,6 +73,7 @@ services:
       - ./grafana/dashboards:/etc/grafana/dashboards:ro
       - ./grafana/brand:/usr/share/grafana/public/img/brainkb:ro                       # BrainKB logo for panels
       - ./grafana/brand/grafana_icon.svg:/usr/share/grafana/public/img/grafana_icon.svg:ro   # top-left icon
+      - ./grafana/brand/index.html:/usr/share/grafana/public/views/index.html:ro   # public page icon (make_index.sh)
       - ./grafana/brand/fav32.png:/usr/share/grafana/public/img/fav32.png:ro                 # browser tab
       - ./grafana/brand/apple-touch-icon.png:/usr/share/grafana/public/img/apple-touch-icon.png:ro
       - ${MONITORING_DATA:-./data}/grafana:/var/lib/grafana
