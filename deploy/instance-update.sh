@@ -39,6 +39,7 @@ docker compose -f agent/compose.yml up -d --remove-orphans
 # Sign-in users: list in SSM $SETTINGS_PATH/grafana-users (set by deploy_monitoring.sh from GRAFANA_USERS)
 users=$(aws ssm get-parameter --name "$SETTINGS_PATH/grafana-users" --query Parameter.Value --output text 2>/dev/null || true)
 GRAFANA_ADMIN_PASSWORD="$pw" GRAFANA_USERS="$users" USERS_SECRET="$USERS_SECRET" bash stack/grafana/sync_users.sh
+GRAFANA_ADMIN_PASSWORD="$pw" bash stack/grafana/publish_status.sh
 
 docker image prune -f >/dev/null
 docker compose -f stack/compose.yml --env-file stack/.env ps --format '{{.Service}}: {{.State}}'

@@ -14,6 +14,12 @@ Parameters:
   AlbSecurityGroupId: { Type: AWS::EC2::SecurityGroup::Id, Description: Security group of the load balancer }
   ListenerArn: { Type: String, Description: HTTPS listener of the load balancer }
   RulePriority: { Type: Number, Default: 10, Description: Priority of the host rule on that listener (must be free) }
+  PublicPath:
+    Type: String
+    Default: ""
+    Description: Public status dashboard path (/public-dashboards/<token>); visitors without a Grafana session are sent there
+  SignedInRulePriority: { Type: Number, Default: 8, Description: "Rule: / with a Grafana session cookie -> Grafana" }
+  RedirectRulePriority: { Type: Number, Default: 9, Description: "Rule: / without a session -> the public status page" }
   Domain: { Type: String, Default: status.brainkb.org }
   CertificateArn:
     Type: String
@@ -30,6 +36,7 @@ Parameters:
 
 Conditions:
   HasCertificate: !Not [!Equals [!Ref CertificateArn, ""]]
+  HasPublicPath: !Not [!Equals [!Ref PublicPath, ""]]
 
 Resources:
   SecurityGroup:
@@ -204,6 +211,32 @@ Resources:
       Conditions: [{ Field: host-header, HostHeaderConfig: { Values: [!Ref Domain] } }]
       Actions: [{ Type: forward, TargetGroupArn: !Ref TargetGroup }]
 
+  # https://<Domain>/ : signed-in users (Grafana session cookie) get Grafana, everyone else the public status page
+  SignedInRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Condition: HasPublicPath
+    Properties:
+      ListenerArn: !Ref ListenerArn
+      Priority: !Ref SignedInRulePriority
+      Conditions:
+        - { Field: host-header, HostHeaderConfig: { Values: [!Ref Domain] } }
+        - { Field: path-pattern, PathPatternConfig: { Values: ["/"] } }
+        - { Field: http-header, HttpHeaderConfig: { HttpHeaderName: Cookie, Values: ["*grafana_session=*"] } }
+      Actions: [{ Type: forward, TargetGroupArn: !Ref TargetGroup }]
+
+  PublicRedirectRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Condition: HasPublicPath
+    Properties:
+      ListenerArn: !Ref ListenerArn
+      Priority: !Ref RedirectRulePriority
+      Conditions:
+        - { Field: host-header, HostHeaderConfig: { Values: [!Ref Domain] } }
+        - { Field: path-pattern, PathPatternConfig: { Values: ["/"] } }
+      Actions:
+        - Type: redirect
+          RedirectConfig: { StatusCode: HTTP_302, Protocol: "#{protocol}", Host: "#{host}", Port: "#{port}", Path: !Ref PublicPath, Query: "" }
+
   ListenerCertificate:
     Type: AWS::ElasticLoadBalancingV2::ListenerCertificate
     Condition: HasCertificate
@@ -213,6 +246,9 @@ Resources:
 
 Outputs:
   GrafanaUrl: { Value: !Sub "https://${Domain}/" }
+  PublicStatusUrl:
+    Condition: HasPublicPath
+    Value: !Sub "https://${Domain}${PublicPath}"
   PublicIp:
     Description: Allow this address on the metrics ports of monitored services (e.g. QLever's MonitoringCidr)
     Value: !Ref ElasticIp

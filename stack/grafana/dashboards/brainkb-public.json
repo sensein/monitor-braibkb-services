@@ -1,0 +1,255 @@
+{
+ "uid": "brainkb-public",
+ "title": "BrainKB status",
+ "description": "Public status of BrainKB services.",
+ "tags": [
+  "brainkb"
+ ],
+ "timezone": "browser",
+ "editable": false,
+ "graphTooltip": 1,
+ "refresh": "1m",
+ "schemaVersion": 39,
+ "version": 1,
+ "time": {
+  "from": "now-30d",
+  "to": "now"
+ },
+ "timepicker": {
+  "refresh_intervals": [
+   "30s",
+   "1m",
+   "5m",
+   "15m",
+   "1h"
+  ]
+ },
+ "templating": {
+  "list": []
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "text",
+   "title": "",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 4
+   },
+   "targets": [],
+   "options": {
+    "mode": "html",
+    "content": "<div style=\"display:flex;align-items:center;justify-content:space-between;gap:16px;height:100%;flex-wrap:wrap\"><div style=\"display:flex;align-items:center;gap:18px\"><img src=\"/public/img/brainkb/logo-light.png\" alt=\"BrainKB\" style=\"height:56px\"><div><div style=\"font-size:22px;font-weight:600\">Service status</div><div style=\"opacity:.75\">Whether BrainKB services are up. <b style=\"color:#6a4ce2\">Maintenance</b> is planned work (upgrades, instance changes), not a failure, and is not counted as downtime.</div></div></div><a href=\"/d/brainkb-status\" style=\"border:1px solid currentColor;border-radius:6px;padding:6px 14px;text-decoration:none;opacity:.8\">Team sign-in</a></div>"
+   },
+   "transparent": true
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Status",
+   "description": "Up, down, or maintenance (planned work). Checked every 30 seconds.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 16,
+    "h": 5
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "brainkb:service_state{service=~\".+\"} * on (service) group_left (name) brainkb_service_info",
+     "legendFormat": "{{name}}",
+     "refId": "A",
+     "format": "time_series",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "Down",
+         "color": "#dc3c3d",
+         "index": 0
+        },
+        "1": {
+         "text": "Up",
+         "color": "#0aac23",
+         "index": 1
+        },
+        "2": {
+         "text": "Maintenance",
+         "color": "#6a4ce2",
+         "index": 2
+        }
+       }
+      }
+     ],
+     "noValue": "Checking...",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "value_and_name",
+    "orientation": "horizontal",
+    "wideLayout": true,
+    "showPercentChange": false,
+    "text": {
+     "titleSize": 18,
+     "valueSize": 30
+    }
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Uptime, last 30 days",
+   "description": "Share of health checks that passed. Planned maintenance is not counted.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 4,
+    "w": 8,
+    "h": 5
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "avg_over_time(brainkb:service_up_counted{service=~\".+\"}[30d]) * 100 * on (service) group_left (name) brainkb_service_info",
+     "legendFormat": "{{name}}",
+     "refId": "A",
+     "format": "time_series",
+     "instant": true,
+     "range": false
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "mappings": [],
+     "noValue": "\u2013",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#dc3c3d",
+        "value": null
+       },
+       {
+        "color": "#fbb315",
+        "value": 99
+       },
+       {
+        "color": "#0aac23",
+        "value": 99.9
+       }
+      ]
+     },
+     "color": {
+      "mode": "thresholds"
+     },
+     "decimals": 2
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "justifyMode": "auto",
+    "textMode": "value_and_name",
+    "orientation": "horizontal",
+    "wideLayout": true,
+    "showPercentChange": false,
+    "text": {
+     "titleSize": 16,
+     "valueSize": 30
+    }
+   }
+  }
+ ],
+ "links": [],
+ "annotations": {
+  "list": [
+   {
+    "builtIn": 1,
+    "datasource": {
+     "type": "grafana",
+     "uid": "-- Grafana --"
+    },
+    "enable": true,
+    "hide": true,
+    "iconColor": "rgba(0, 211, 255, 1)",
+    "name": "Annotations & Alerts",
+    "type": "dashboard"
+   },
+   {
+    "name": "Maintenance",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "prometheus"
+    },
+    "enable": true,
+    "iconColor": "#6a4ce2",
+    "expr": "brainkb:service_maintenance == 1",
+    "step": "60s",
+    "titleFormat": "Maintenance",
+    "textFormat": "{{service}}: planned work, not a failure",
+    "useValueForTime": false
+   }
+  ]
+ }
+}

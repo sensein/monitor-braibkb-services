@@ -73,11 +73,26 @@ cmd_deploy() {
     [ -n "$RULE_PRIORITY" ] || RULE_PRIORITY=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
       --query "Stacks[0].Parameters[?ParameterKey=='RulePriority'].ParameterValue" --output text)
   fi
+  local used signed_in redirect
+  used=" $(aws elbv2 describe-rules --listener-arn "$listener" --query 'Rules[].Priority' --output text) "
   if [ -z "$RULE_PRIORITY" ]; then
-    local used; used=" $(aws elbv2 describe-rules --listener-arn "$listener" --query 'Rules[].Priority' --output text) "
     priority=10; while [[ "$used" == *" $priority "* ]]; do priority=$((priority + 1)); done
     RULE_PRIORITY=$priority
   fi
+  # The two "/" rules must come before the host rule: keep them on updates, else the first free numbers below it
+  if stack_exists; then
+    signed_in=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Parameters[?ParameterKey=='SignedInRulePriority'].ParameterValue" --output text)
+    redirect=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Parameters[?ParameterKey=='RedirectRulePriority'].ParameterValue" --output text)
+    aws cloudformation describe-stack-resource --stack-name "$STACK_NAME" --logical-resource-id PublicRedirectRule >/dev/null 2>&1 \
+      || { signed_in=""; redirect=""; }     # not created yet: those numbers are only defaults
+  fi
+  if [ -z "${redirect:-}" ] || [ "$redirect" = None ]; then
+    redirect=$((RULE_PRIORITY - 1)); while [[ "$used" == *" $redirect "* ]]; do redirect=$((redirect - 1)); done
+    signed_in=$((redirect - 1)); while [[ "$used" == *" $signed_in "* ]]; do signed_in=$((signed_in - 1)); done
+    [ "$signed_in" -ge 1 ] || { echo "no free rule priorities below $RULE_PRIORITY; set RULE_PRIORITY higher" >&2; exit 1; }
+  fi
+  local public_path
+  public_path="/public-dashboards/$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["access_token"])' ../stack/grafana/public.json)"
 
   # A listener certificate must cover DOMAIN (an exact name or *.parent)
   if [ -z "$CERTIFICATE_ARN" ]; then
@@ -105,7 +120,7 @@ cmd_deploy() {
     --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
     --parameter-overrides InstanceType="$INSTANCE_TYPE" VpcId="$vpc" SubnetId="$subnet" AvailabilityZone="$az" \
       AlbSecurityGroupId="$sg" ListenerArn="$listener" RulePriority="$RULE_PRIORITY" Domain="$DOMAIN" \
-      CertificateArn="$CERTIFICATE_ARN" DataVolumeSizeGiB="$DATA_VOLUME_GIB" PrometheusRetention="$PROMETHEUS_RETENTION" \
+      CertificateArn="$CERTIFICATE_ARN" PublicPath="$public_path" SignedInRulePriority="$signed_in" RedirectRulePriority="$redirect" DataVolumeSizeGiB="$DATA_VOLUME_GIB" PrometheusRetention="$PROMETHEUS_RETENTION" \
       RepoTarball="$tarball" RegistrySsmPath="$REGISTRY_SSM_PATH" SettingsSsmPath="$SETTINGS_SSM_PATH" \
     --tags Project=brainkb Component=monitoring
 

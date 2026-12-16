@@ -1,7 +1,7 @@
 {
  "uid": "brainkb-status",
- "title": "BrainKB status",
- "description": "Public status of BrainKB services.",
+ "title": "BrainKB overview",
+ "description": "All services: state, uptime, traffic, errors, checks.",
  "tags": [
   "brainkb"
  ],
@@ -161,12 +161,12 @@
     "graphMode": "none",
     "justifyMode": "auto",
     "textMode": "value_and_name",
-    "orientation": "auto",
+    "orientation": "horizontal",
     "wideLayout": true,
     "showPercentChange": false,
     "text": {
-     "titleSize": 16,
-     "valueSize": 30
+     "titleSize": 18,
+     "valueSize": 28
     }
    }
   },

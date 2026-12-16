@@ -70,7 +70,8 @@ def timeseries(title, x, y, w, h, targets, unit="short", label="", desc="", over
 
 
 def stat(title, x, y, w, h, targets, unit="short", desc="", mappings=None, thresholds=None, decimals=None,
-         color_mode="value", text_mode="auto", no_value="No data yet", graph=False, text=None):
+         color_mode="value", text_mode="auto", no_value="No data yet", graph=False, text=None,
+         orientation="auto"):
     defaults = {"unit": unit, "mappings": mappings or [], "noValue": no_value,
                 "thresholds": {"mode": "absolute", "steps": thresholds or [{"color": "text", "value": None}]},
                 "color": {"mode": "thresholds"}}
@@ -80,7 +81,7 @@ def stat(title, x, y, w, h, targets, unit="short", desc="", mappings=None, thres
                  fieldConfig={"defaults": defaults, "overrides": []},
                  options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
                           "colorMode": color_mode, "graphMode": "area" if graph else "none", "justifyMode": "auto",
-                          "textMode": text_mode, "orientation": "auto", "wideLayout": True,
+                          "textMode": text_mode, "orientation": orientation, "wideLayout": True,
                           "showPercentChange": False, **({"text": text} if text else {})})
 
 
@@ -124,7 +125,7 @@ SEL = 'service=~"$service"'
 RATE = "$__rate_interval"
 NAMED = "* on (service) group_left (name) brainkb_service_info"   # adds the display name to a per-service series
 
-# ------------------------------------------------------------------ public status page
+# ------------------------------------------------------------------ overview (signed-in users)
 y = 0
 status = [
     panel("text", "", 0, y, 24, 3, [], options={"mode": "html", "content": (
@@ -139,7 +140,8 @@ status = [
 y += 3
 status.append(stat("Current status", 0, y, 24, 4,
                    [q(f'brainkb:service_state{{{SEL}}} {NAMED}', "{{name}}", instant=True)],
-                   mappings=STATE_MAP, color_mode="background", text_mode="value_and_name", text={"titleSize": 16, "valueSize": 30},
+                   mappings=STATE_MAP, color_mode="background", text_mode="value_and_name", text={"titleSize": 18, "valueSize": 28},
+                   orientation="horizontal",
                    desc="From the health check run every 30 s by the monitoring stack. Maintenance means planned work."))
 y += 4
 status.append(table("Maintenance in progress", 0, y, 12, 4,
@@ -219,8 +221,8 @@ status += [
     stat("Registered services", 12, y + 4, 12, 4, [q("count(brainkb_service_info)", instant=True)], decimals=0,
          desc="Services that registered with the monitoring stack."),
 ]
-STATUS = dashboard("brainkb-status", "BrainKB status", status, [service_var(True)],
-                   "Public status of BrainKB services.",
+STATUS = dashboard("brainkb-status", "BrainKB overview", status, [service_var(True)],
+                   "All services: state, uptime, traffic, errors, checks.",
                    links=[{"title": "Service details", "type": "link", "url": "/d/brainkb-service?${service:queryparam}&${__url_time_range}",
                            "icon": "dashboard", "targetBlank": False}])
 
@@ -312,8 +314,41 @@ DETAIL = dashboard("brainkb-service", "BrainKB service details", detail, [servic
                    links=[{"title": "Status overview", "type": "link", "url": "/d/brainkb-status?${__url_time_range}",
                            "icon": "dashboard", "targetBlank": False}])
 
+# ------------------------------------------------------------------ public status page
+# Shared as a Grafana public dashboard (access token in public.json): visitors see only these panels and cannot
+# run their own queries. Public dashboards don't support template variables, so this one has none.
+_id = 0
+ALL = 'service=~".+"'
+y = 0
+public = [
+    panel("text", "", 0, y, 24, 4, [], options={"mode": "html", "content": (
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;height:100%;flex-wrap:wrap">'
+        '<div style="display:flex;align-items:center;gap:18px">'
+        '<img src="/public/img/brainkb/logo-light.png" alt="BrainKB" style="height:56px">'
+        '<div><div style="font-size:22px;font-weight:600">Service status</div>'
+        '<div style="opacity:.75">Whether BrainKB services are up. <b style="color:#6a4ce2">Maintenance</b> is planned work '
+        '(upgrades, instance changes), not a failure, and is not counted as downtime.</div></div></div>'
+        '<a href="/d/brainkb-status" style="border:1px solid currentColor;border-radius:6px;padding:6px 14px;'
+        'text-decoration:none;opacity:.8">Team sign-in</a></div>')}, transparent=True),
+]
+y += 4
+public.append(stat("Status", 0, y, 16, 5,
+                   [q(f'brainkb:service_state{{{ALL}}} {NAMED}', "{{name}}", instant=True)],
+                   mappings=STATE_MAP, color_mode="background", text_mode="value_and_name",
+                   text={"titleSize": 18, "valueSize": 30}, orientation="horizontal", no_value="Checking...",
+                   desc="Up, down, or maintenance (planned work). Checked every 30 seconds."))
+public.append(stat("Uptime, last 30 days", 16, y, 8, 5,
+                   [q(f'avg_over_time(brainkb:service_up_counted{{{ALL}}}[30d]) * 100 {NAMED}', "{{name}}", instant=True)],
+                   unit="percent", decimals=2, thresholds=UPT, text_mode="value_and_name", orientation="horizontal",
+                   text={"titleSize": 16, "valueSize": 30}, no_value="–",
+                   desc="Share of health checks that passed. Planned maintenance is not counted."))
+PUBLIC = dashboard("brainkb-public", "BrainKB status", public, [], "Public status of BrainKB services.")
+PUBLIC["refresh"] = "1m"
+PUBLIC["time"] = {"from": "now-30d", "to": "now"}
+PUBLIC["annotations"]["list"][1]["expr"] = 'brainkb:service_maintenance == 1'
+
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
-    for name, d in (("brainkb-status.json", STATUS), ("brainkb-service.json", DETAIL)):
+    for name, d in (("brainkb-status.json", STATUS), ("brainkb-service.json", DETAIL), ("brainkb-public.json", PUBLIC)):
         (OUT / name).write_text(json.dumps(d, indent=1) + "\n")
         print("wrote", OUT / name)

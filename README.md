@@ -1,15 +1,16 @@
 # BrainKB monitoring
 
-Prometheus and Grafana for BrainKB services. Public, read-only dashboards are at **https://status.brainkb.org**.
+Prometheus and Grafana for BrainKB services, at **https://status.brainkb.org**.
 
-What you can see:
-- Whether each service is up, down or in maintenance.
-- Uptime over 24 hours, 7, 30 and 90 days, with maintenance not counted.
-- Requests, response times and errors.
-- Host and container resources.
-- Self-test and backup results.
+| Who | What they see |
+|---|---|
+| Everyone | A public status page: each service is up, down or in maintenance, plus its uptime over the last 30 days. Maintenance is planned work and doesn't count as downtime |
+| Signed-in team members | All of Grafana: the overview (uptime, requests, response times, errors, maintenance, self-test, backups) and per-service details (routes, status codes, host, containers). Drag across a chart to zoom in; the time picker goes from 5 minutes to 90 days |
 
-In Grafana, drag across any chart to zoom in. The time picker goes from 5 minutes to 90 days.
+How it works:
+- Visitors to `https://status.brainkb.org/` without a Grafana session are redirected to the public dashboard `/public-dashboards/<token>`. The token is in `stack/grafana/public.json`.
+- The public page shows only its own panels. Visitors can't open other dashboards or run their own queries.
+- Signed-in users land on the overview. The public page links to sign-in ("Team sign-in").
 
 ```
             https://status.brainkb.org
@@ -46,11 +47,13 @@ deploy/deploy_monitoring.sh update               # after pushing changes to main
 deploy/deploy_monitoring.sh status
 ```
 
+Sign-in users come from `GRAFANA_USERS` in `deploy/config.env`, for example `alice@example.org:Admin,bob@example.org:Editor` (roles Admin, Editor or Viewer; default Editor). The login is the email address. `deploy` creates new users with generated passwords, stored in Secrets Manager, and `deploy_monitoring.sh users` prints them. To add people, extend the list and run `deploy` again. To remove someone, delete them in Grafana (Administration → Users).
+
 `deploy` does the following:
 - Looks up the load balancer's VPC, subnet, security group and HTTPS listener.
 - Checks that a listener certificate covers `DOMAIN`. Otherwise, set `CERTIFICATE_ARN`.
 - Creates the instance with an Elastic IP and a 20 GB data volume. The volume is snapshotted when the stack is deleted.
-- Adds a host-header rule to the listener and points `DOMAIN` at the load balancer.
+- Adds three rules to the listener and points `DOMAIN` at the load balancer: `/` with a Grafana session cookie goes to Grafana, `/` without one goes to the public status page, and everything else under `DOMAIN` goes to Grafana.
 
 The instance runs this repository's `main` branch; set `REF` to pin another branch or tag.
 
@@ -113,13 +116,14 @@ deploy/ec2/deploy_ec2_ebs.sh maintenance schedule 2026-12-20T02:00Z 120 "Instanc
 cd stack
 printf 'GRAFANA_ADMIN_PASSWORD=%s\nMONITORING_DATA=./local/data\n' "$(openssl rand -hex 12)" > local/.env
 docker compose -f compose.yml -f local/compose.local.yml --env-file local/.env up -d --build
-open http://localhost:3000        # dashboards open without login; admin password in local/.env
+open http://localhost:3000/login  # sign in as admin (password in local/.env)
+GRAFANA_URL=http://127.0.0.1:3000 GRAFANA_ADMIN_PASSWORD=... grafana/publish_status.sh   # then /public-dashboards/<token>
 ```
 
 The local preview reads services from `stack/local/registry.d/` and runs a local agent. To watch a different service, edit `graph-database.json`.
 
 ## Security notes
 
-- Grafana is public read-only: anonymous visitors get the Viewer role and cannot edit or use Explore. Panels can still run PromQL queries through Grafana, so never put secrets in metric labels. The metrics here hold route templates, container names, service names and private addresses, not query text or users.
+- Anonymous access is off. The public sees only the shared status dashboard, whose queries are fixed. Everything else needs a sign-in. Still, never put secrets in metric labels.
 - Prometheus (:9090) listens only on the instance itself. For ad-hoc queries, use an SSM port forward.
-- Admin login is over HTTPS through the load balancer. The password is in Secrets Manager.
+- Sign-in is over HTTPS through the load balancer. The `admin` password (`deploy_monitoring.sh password`) and the users' passwords are in Secrets Manager.
