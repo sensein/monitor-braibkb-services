@@ -71,7 +71,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "brainkb:service_state{service=~\".+\"} * on (service) group_left (name) brainkb_service_info{public=\"true\"}",
+     "expr": "brainkb:service_state{service=~\".+\"} * on (service) group_left (name) (brainkb_service_info{public=\"true\"} @ end())",
      "legendFormat": "{{name}}",
      "refId": "A",
      "format": "time_series",
@@ -162,7 +162,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "((time() - max_over_time(timestamp(changes(brainkb:service_state{service=~\".+\"}[2m]) > 0)[30d:1m])) or (time() - min_over_time(timestamp(brainkb:service_state{service=~\".+\"})[30d:1m]))) * on (service) group_left (name) brainkb_service_info{public=\"true\"}",
+     "expr": "((time() - max_over_time(timestamp(changes(brainkb:service_state{service=~\".+\"}[2m]) > 0)[30d:1m])) or (time() - min_over_time(timestamp(brainkb:service_state{service=~\".+\"})[30d:1m]))) * on (service) group_left (name) (brainkb_service_info{public=\"true\"} @ end())",
      "legendFormat": "{{name}}",
      "refId": "A",
      "format": "time_series",
@@ -232,7 +232,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "avg_over_time(brainkb:service_up_counted{service=~\".+\"}[30d]) * 100 * on (service) group_left (name) brainkb_service_info{public=\"true\"}",
+     "expr": "avg_over_time(brainkb:service_up_counted{service=~\".+\"}[30d]) * 100 * on (service) group_left (name) (brainkb_service_info{public=\"true\"} @ end())",
      "legendFormat": "{{name}}",
      "refId": "A",
      "format": "time_series",
@@ -307,7 +307,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum_over_time((1 - brainkb:service_up_counted{service=~\".+\"})[30d:1m]) * 60 * on (service) group_left (name) brainkb_service_info{public=\"true\"}",
+     "expr": "sum_over_time((1 - brainkb:service_up_counted{service=~\".+\"})[30d:1m]) * 60 * on (service) group_left (name) (brainkb_service_info{public=\"true\"} @ end())",
      "legendFormat": "{{name}}",
      "refId": "A",
      "format": "time_series",
@@ -377,7 +377,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "brainkb:service_state{service=~\".+\"} * on (service) group_left (name) brainkb_service_info{public=\"true\"}",
+     "expr": "brainkb:service_state{service=~\".+\"} * on (service) group_left (name) (brainkb_service_info{public=\"true\"} @ end())",
      "legendFormat": "{{name}}",
      "refId": "A",
      "format": "time_series",
@@ -467,7 +467,7 @@
     },
     "enable": true,
     "iconColor": "#6a4ce2",
-    "expr": "brainkb:service_maintenance == 1 and on (service) brainkb_service_info{public=\"true\"}",
+    "expr": "brainkb:service_maintenance == 1 and on (service) (brainkb_service_info{public=\"true\"} @ end())",
     "step": "60s",
     "titleFormat": "Maintenance",
     "textFormat": "{{service}}: planned work, not a failure",

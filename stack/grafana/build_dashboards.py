@@ -324,7 +324,8 @@ ALL = 'service=~".+"'
 STATE = f'brainkb:service_state{{{ALL}}}'
 y = 0
 # Only services an admin marked public (on /manage) reach the public page, even in its queries
-PUB_NAMED = '* on (service) group_left (name) brainkb_service_info{public="true"}'
+# (@ end(): today's visibility and names apply to the whole time range, so history shows for every public service)
+PUB_NAMED = '* on (service) group_left (name) (brainkb_service_info{public="true"} @ end())'
 public = [
     panel("text", "", 0, y, 24, 3, [], options={"mode": "html", "content": (
         '<div style="display:flex;flex-direction:column;justify-content:center;height:100%">'
@@ -373,7 +374,7 @@ public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 6,
 PUBLIC = dashboard("brainkb-public", "BrainKB status", public, [], "Public status of BrainKB services.")
 PUBLIC["refresh"] = "1m"
 PUBLIC["time"] = {"from": "now-30d", "to": "now"}
-PUBLIC["annotations"]["list"][1]["expr"] = 'brainkb:service_maintenance == 1 and on (service) brainkb_service_info{public="true"}'
+PUBLIC["annotations"]["list"][1]["expr"] = 'brainkb:service_maintenance == 1 and on (service) (brainkb_service_info{public="true"} @ end())'
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
