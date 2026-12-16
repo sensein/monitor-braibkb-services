@@ -1,0 +1,13 @@
+{
+  "title": "BrainKB service status",
+  "services": [
+    {
+      "id": "graph-database",
+      "name": "Graph database",
+      "description": "SPARQL knowledge graph (QLever) and its REST API",
+      "type": "qlever-stack",
+      "stack": "qlever-ec2",
+      "region": "us-east-2"
+    }
+  ]
+}

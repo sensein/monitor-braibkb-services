@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BrainKB service status</title>
+  <meta name="description" content="Live status, uptime, latency and maintenance of the BrainKB knowledge graph service.">
+  <link rel="icon" href="assets/favicon.ico">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+<div class="viz-root">
+  <header class="top">
+    <a class="brand" href="https://sandbox.brainkb.org" title="BrainKB">
+      <img src="assets/logo.png" alt="BrainKB logo" width="52" height="52">
+      <div>
+        <h1 id="title">BrainKB service status</h1>
+        <p class="sub" id="subtitle">Live status of BrainKB's services</p>
+      </div>
+    </a>
+    <div class="top-right">
+      <span class="muted" id="updated">Loading…</span>
+      <button class="theme" id="theme" type="button" aria-label="Switch light or dark theme">◐</button>
+    </div>
+  </header>
+
+  <section id="banner" class="banner" role="status" aria-live="polite">
+    <span class="banner-icon" aria-hidden="true"></span>
+    <div>
+      <div class="banner-title" id="banner-title">Loading status…</div>
+      <div class="banner-msg" id="banner-msg"></div>
+    </div>
+  </section>
+
+  <section id="planned" class="planned" hidden></section>
+
+  <nav class="service-filter" aria-label="Service">
+    <div class="seg" id="service-seg" role="radiogroup" aria-label="Service"></div>
+  </nav>
+
+  <section class="panel" id="overview" hidden>
+    <div class="panel-head"><h2>All services</h2><span class="muted">Select a service for details</span></div>
+    <div id="service-list" class="service-list"></div>
+  </section>
+
+  <div id="detail">
+  <h2 class="detail-title" id="detail-title"></h2>
+  <p class="muted detail-desc" id="detail-desc"></p>
+  <section class="cards" id="components" aria-label="Components"></section>
+
+  <section class="kpis" id="kpis" aria-label="Summary"></section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Uptime, last 90 days</h2>
+      <span class="muted" id="uptime90"></span>
+    </div>
+    <div class="bars" id="bars" role="img" aria-label="Daily availability for the last 90 days"></div>
+    <div class="bars-axis"><span>90 days ago</span><span>Today</span></div>
+    <div class="legend" id="state-legend"></div>
+  </section>
+
+  <section class="panel">
+    <div class="filters" role="toolbar" aria-label="Chart filters">
+      <div class="seg" id="range" role="radiogroup" aria-label="Time range">
+        <button type="button" data-range="24h" role="radio">24 h</button>
+        <button type="button" data-range="7d" role="radio" aria-checked="true" class="on">7 days</button>
+        <button type="button" data-range="30d" role="radio">30 days</button>
+        <button type="button" data-range="90d" role="radio">90 days</button>
+      </div>
+      <div class="seg" id="views" aria-label="Charts to show">
+        <label><input type="checkbox" value="availability" checked> Availability</label>
+        <label><input type="checkbox" value="requests" checked> Requests</label>
+        <label><input type="checkbox" value="latency" checked> Latency</label>
+        <label><input type="checkbox" value="errors" checked> Errors</label>
+        <label><input type="checkbox" value="resources"> Resources</label>
+      </div>
+    </div>
+    <div class="charts" id="charts">
+      <figure class="chart" data-view="availability">
+        <figcaption>Availability <span class="muted">(each bar is one period: up, degraded, down or maintenance)</span></figcaption>
+        <div class="canvas-wrap short"><canvas id="c-availability"></canvas></div>
+      </figure>
+      <figure class="chart" data-view="requests">
+        <figcaption>Requests <span class="muted" id="req-unit"></span></figcaption>
+        <div class="canvas-wrap"><canvas id="c-requests"></canvas></div>
+      </figure>
+      <figure class="chart" data-view="latency">
+        <figcaption>Response time (ms) <span class="muted">p50 and p95, measured at the server</span></figcaption>
+        <div class="canvas-wrap"><canvas id="c-latency"></canvas></div>
+      </figure>
+      <figure class="chart" data-view="errors">
+        <figcaption>Errors <span class="muted">server errors and failed queries (out of memory, timeouts)</span></figcaption>
+        <div class="canvas-wrap"><canvas id="c-errors"></canvas></div>
+      </figure>
+      <figure class="chart" data-view="resources" hidden>
+        <figcaption>Memory used (%)</figcaption>
+        <div class="canvas-wrap"><canvas id="c-memory"></canvas></div>
+      </figure>
+      <figure class="chart" data-view="resources" hidden>
+        <figcaption>Data disk used (%)</figcaption>
+        <div class="canvas-wrap"><canvas id="c-disk"></canvas></div>
+      </figure>
+    </div>
+    <details class="table-view">
+      <summary>Show the numbers as a table</summary>
+      <div class="table-scroll"><table id="data-table"></table></div>
+    </details>
+  </section>
+
+  </div>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Incidents and maintenance <span class="muted" id="log-scope"></span></h2>
+      <div class="seg" id="log-filter" role="radiogroup" aria-label="Filter events">
+        <button type="button" data-kind="all" class="on" role="radio" aria-checked="true">All</button>
+        <button type="button" data-kind="outage" role="radio">Outages</button>
+        <button type="button" data-kind="degraded" role="radio">Degraded</button>
+        <button type="button" data-kind="maintenance" role="radio">Maintenance</button>
+      </div>
+    </div>
+    <table class="log" id="log"></table>
+    <p class="muted" id="log-empty" hidden>No events in this period.</p>
+  </section>
+
+  <footer class="foot muted">
+    <span id="since"></span>
+    Updated every 30 minutes from AWS CloudWatch by a GitHub Actions workflow.
+    Times are UTC. Maintenance is announced by the operators and does not count as downtime.
+  </footer>
+</div>
+</body>
+</html>
