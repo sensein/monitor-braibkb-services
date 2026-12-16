@@ -5,6 +5,7 @@
 #   deploy/deploy_monitoring.sh update      re-fetch this repository on the instance and restart the containers
 #   deploy/deploy_monitoring.sh status      stack outputs, containers, Grafana health, registered services
 #   deploy/deploy_monitoring.sh password    print the Grafana admin password (user: admin)
+#   deploy/deploy_monitoring.sh users       sign-in users (GRAFANA_USERS) and their generated passwords
 #   deploy/deploy_monitoring.sh destroy     delete the stack (the data volume is snapshotted first) and the DNS record
 #
 # Settings: deploy/config.env (copy config.example.env), overridable from the environment. Nothing else is hard-coded:
@@ -26,6 +27,8 @@ RULE_PRIORITY=${RULE_PRIORITY:-}             # default: kept on update, first fr
 REPO=${REPO:-sensein/monitor-braibkb-services}
 REF=${REF:-main}
 REGISTRY_SSM_PATH=${REGISTRY_SSM_PATH:-/brainkb/monitoring/services}
+SETTINGS_SSM_PATH=${SETTINGS_SSM_PATH:-/brainkb/monitoring/settings}
+GRAFANA_USERS=${GRAFANA_USERS:-}             # "alice@example.org:Admin,bob@example.org:Editor" (default role Editor)
 
 log() { printf '\033[1m[monitoring]\033[0m %s\n' "$*"; }
 out() { aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
@@ -42,11 +45,11 @@ ssm_run() {   # run a command on the instance through SSM and print its output
 
 zone_id() {
   if [ -n "$HOSTED_ZONE" ]; then echo "$HOSTED_ZONE"; return; fi
-  local d="$DOMAIN" z
+  local d="$DOMAIN" z zones
+  zones=$(aws route53 list-hosted-zones --query 'HostedZones[?Config.PrivateZone==`false`].[Name,Id]' --output text) || return 1
   while [[ "$d" == *.* ]]; do
-    z=$(aws route53 list-hosted-zones-by-name --dns-name "$d." --max-items 1 \
-      --query "HostedZones[?Name=='$d.' && !Config.PrivateZone].Id | [0]" --output text)
-    [ "$z" != None ] && [ -n "$z" ] && { echo "${z##*/}"; return; }
+    z=$(awk -v n="$d." '$1 == n { print $2; exit }' <<<"$zones")
+    [ -n "$z" ] && { echo "${z##*/}"; return; }
     d=${d#*.}
   done
   echo "no public Route 53 zone found for $DOMAIN" >&2; return 1
@@ -90,26 +93,33 @@ cmd_deploy() {
   local tarball="https://codeload.github.com/$REPO/tar.gz/$REF"
   curl -fsI "$tarball" >/dev/null || { echo "cannot download $tarball (is the repository public and $REF pushed?)" >&2; exit 1; }
 
+  # Sign-in users for the instance (it creates them and stores generated passwords in Secrets Manager)
+  if [ -n "$GRAFANA_USERS" ]; then
+    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/grafana-users" --type String --overwrite --value "$GRAFANA_USERS" >/dev/null
+  else
+    aws ssm delete-parameter --name "$SETTINGS_SSM_PATH/grafana-users" >/dev/null 2>&1 || true
+  fi
+
   log "stack $STACK_NAME: $INSTANCE_TYPE in $az, rule priority $RULE_PRIORITY, $DOMAIN"
   aws cloudformation deploy --stack-name "$STACK_NAME" --template-file monitoring-ec2.yaml \
     --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
     --parameter-overrides InstanceType="$INSTANCE_TYPE" VpcId="$vpc" SubnetId="$subnet" AvailabilityZone="$az" \
       AlbSecurityGroupId="$sg" ListenerArn="$listener" RulePriority="$RULE_PRIORITY" Domain="$DOMAIN" \
       CertificateArn="$CERTIFICATE_ARN" DataVolumeSizeGiB="$DATA_VOLUME_GIB" PrometheusRetention="$PROMETHEUS_RETENTION" \
-      RepoTarball="$tarball" RegistrySsmPath="$REGISTRY_SSM_PATH" \
+      RepoTarball="$tarball" RegistrySsmPath="$REGISTRY_SSM_PATH" SettingsSsmPath="$SETTINGS_SSM_PATH" \
     --tags Project=brainkb Component=monitoring
 
   log "DNS: $DOMAIN -> $ALB_NAME"
-  local zone; zone=$(zone_id)
+  local zone; zone=$(zone_id) || exit 1
   aws route53 change-resource-record-sets --hosted-zone-id "$zone" --change-batch "{\"Changes\":[{\"Action\":\"UPSERT\",
     \"ResourceRecordSet\":{\"Name\":\"$DOMAIN\",\"Type\":\"A\",\"AliasTarget\":{\"HostedZoneId\":\"$lbzone\",
     \"DNSName\":\"dualstack.$dns\",\"EvaluateTargetHealth\":false}}}]}" --query ChangeInfo.Status --output text
 
   log "waiting for https://$DOMAIN/api/health (first boot takes a few minutes)"
+  # The instance keeps running across updates: apply the new repository version and user list now
+  ssm_run "/usr/local/bin/brainkb-monitoring-update 2>&1 | tail -15" 2>/dev/null || true
   for i in $(seq 1 60); do
     curl -fsS --max-time 5 "https://$DOMAIN/api/health" >/dev/null 2>&1 && { log "Grafana is up: https://$DOMAIN/"; break; }
-    # updates: the instance keeps running, so apply the new repository version now
-    [ "$i" = 1 ] && stack_exists && ssm_run "/usr/local/bin/brainkb-monitoring-update >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
     sleep 10
   done
   cmd_status
@@ -122,6 +132,11 @@ cmd_status() {
   curl -fsS --max-time 5 "https://$DOMAIN/api/health" 2>/dev/null && echo || echo "Grafana not reachable at https://$DOMAIN/"
   echo "registered services:"
   aws ssm get-parameters-by-path --path "$REGISTRY_SSM_PATH" --recursive --query 'Parameters[].Name' --output text | tr '\t' '\n' | sed 's/^/  /'
+}
+
+cmd_users() {
+  aws secretsmanager get-secret-value --secret-id "$(out GrafanaUsersSecret)" --query SecretString --output text \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); print("\n".join(f"{k}  {v}" for k,v in d.items()) or "no users yet")'
 }
 
 cmd_password() { aws secretsmanager get-secret-value --secret-id "$(out GrafanaAdminPasswordSecret)" --query SecretString --output text; }
@@ -144,6 +159,7 @@ case "${1:-}" in
   update) cmd_update ;;
   status) cmd_status ;;
   password) cmd_password ;;
+  users) cmd_users ;;
   destroy) cmd_destroy ;;
   *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

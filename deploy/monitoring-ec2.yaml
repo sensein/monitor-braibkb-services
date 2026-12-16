@@ -26,6 +26,7 @@ Parameters:
     Default: https://codeload.github.com/sensein/monitor-braibkb-services/tar.gz/refs/heads/main
     Description: Tarball of this repository; the instance runs stack/ and agent/ from it
   RegistrySsmPath: { Type: String, Default: /brainkb/monitoring/services }
+  SettingsSsmPath: { Type: String, Default: /brainkb/monitoring/settings, Description: "grafana-users: sign-in users (set by deploy_monitoring.sh)" }
 
 Conditions:
   HasCertificate: !Not [!Equals [!Ref CertificateArn, ""]]
@@ -52,6 +53,13 @@ Resources:
     Properties:
       Description: !Sub "Grafana admin password (${AWS::StackName})"
       GenerateSecretString: { PasswordLength: 24, ExcludePunctuation: true }
+
+  # Generated passwords of the Grafana sign-in users, {"email": "password"}; filled in on the instance
+  GrafanaUsersSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub "Grafana sign-in users and their generated passwords (${AWS::StackName})"
+      SecretString: "{}"
 
   Role:
     Type: AWS::IAM::Role
@@ -82,6 +90,14 @@ Resources:
                 Effect: Allow
                 Action: secretsmanager:GetSecretValue
                 Resource: !Ref GrafanaAdminPassword
+              - Sid: GrafanaUsers
+                Effect: Allow
+                Action: [secretsmanager:GetSecretValue, secretsmanager:PutSecretValue]
+                Resource: !Ref GrafanaUsersSecret
+              - Sid: Settings
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SettingsSsmPath}/*"
               - Sid: OwnAddress
                 Effect: Allow
                 Action: ec2:AssociateAddress
@@ -141,34 +157,20 @@ Resources:
           systemctl daemon-reload
           systemctl enable --now docker
 
-          # Updater: fetch this repository, write .env, (re)start the stack and the agent. Rerun by `deploy_monitoring.sh update`.
+          # Updater: fetch this repository and run its deploy/instance-update.sh (stack, agent, users).
+          # The logic lives in the repository, so changing it never touches this boot script.
           cat > /usr/local/bin/brainkb-monitoring-update <<'EOS'
           #!/bin/bash
           set -euo pipefail
           exec 9>/run/brainkb-monitoring-update.lock; flock 9
-          export AWS_DEFAULT_REGION=${AWS::Region}
-          mkdir -p /opt/brainkb-monitoring /data/monitoring/prometheus /data/monitoring/grafana /data/monitoring/targets \
-            /var/lib/node-exporter/textfile
-          cd /opt/brainkb-monitoring
+          export AWS_DEFAULT_REGION=${AWS::Region} DOMAIN=${Domain} GRAFANA_SECRET=${GrafanaAdminPassword}
+          export USERS_SECRET=${GrafanaUsersSecret} PROMETHEUS_RETENTION=${PrometheusRetention}
+          export REGISTRY_SSM_PATH=${RegistrySsmPath} SETTINGS_PATH=${SettingsSsmPath}
+          mkdir -p /opt/brainkb-monitoring && cd /opt/brainkb-monitoring
           curl -fsSL "${RepoTarball}" -o src.tgz
           rm -rf src.new && mkdir src.new && tar -xzf src.tgz -C src.new --strip-components=1
           rm -rf src && mv src.new src && rm -f src.tgz
-          pw=$(aws secretsmanager get-secret-value --secret-id ${GrafanaAdminPassword} --query SecretString --output text)
-          umask 077
-          cat > src/stack/.env <<EOF
-          GRAFANA_ADMIN_PASSWORD=$pw
-          GRAFANA_ROOT_URL=https://${Domain}/
-          GRAFANA_COOKIE_SECURE=true
-          MONITORING_DATA=/data/monitoring
-          PROMETHEUS_RETENTION=${PrometheusRetention}
-          AWS_REGION=${AWS::Region}
-          REGISTRY_SSM=true
-          REGISTRY_SSM_PATH=${RegistrySsmPath}
-          EOF
-          docker compose -f src/stack/compose.yml --env-file src/stack/.env up -d --build --remove-orphans
-          docker compose -f src/agent/compose.yml up -d --remove-orphans
-          docker image prune -f >/dev/null
-          docker compose -f src/stack/compose.yml --env-file src/stack/.env ps
+          exec bash src/deploy/instance-update.sh
           EOS
           chmod 755 /usr/local/bin/brainkb-monitoring-update
           /usr/local/bin/brainkb-monitoring-update
@@ -218,3 +220,4 @@ Outputs:
   InstanceId: { Value: !Ref Instance }
   GrafanaAdminPasswordSecret: { Value: !Ref GrafanaAdminPassword }
   RegistrySsmPath: { Value: !Ref RegistrySsmPath }
+  GrafanaUsersSecret: { Value: !Ref GrafanaUsersSecret }
