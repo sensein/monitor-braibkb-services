@@ -7,6 +7,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p /data/monitoring/prometheus /data/monitoring/grafana /data/monitoring/targets /var/lib/node-exporter/textfile
 
+# Docker on Amazon Linux ships an old buildx; `docker compose build` needs 0.17+
+need_buildx() {
+  local v; v=$(docker buildx version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -1 | tr -d v)
+  [ -z "$v" ] && return 0
+  [ "$(printf '%s\n0.17\n' "$v" | sort -V | head -1)" != 0.17 ]
+}
+if need_buildx; then
+  arch=$(uname -m); [ "$arch" = aarch64 ] && arch=arm64; [ "$arch" = x86_64 ] && arch=amd64
+  mkdir -p /usr/local/lib/docker/cli-plugins
+  curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx \
+    "https://github.com/docker/buildx/releases/download/v0.19.3/buildx-v0.19.3.linux-$arch"
+  chmod 755 /usr/local/lib/docker/cli-plugins/docker-buildx
+fi
+
 pw=$(aws secretsmanager get-secret-value --secret-id "$GRAFANA_SECRET" --query SecretString --output text)
 ( umask 077; cat > stack/.env <<EOF
 GRAFANA_ADMIN_PASSWORD=$pw
