@@ -38,7 +38,11 @@ ssm_run() {   # run a command on the instance through SSM and print its output
   id=$(out InstanceId)
   cmd=$(aws ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
     --parameters "commands=[\"$1\"]" --query Command.CommandId --output text)
-  aws ssm wait command-executed --command-id "$cmd" --instance-id "$id" 2>/dev/null || true
+  local st
+  for _ in $(seq 1 180); do   # up to 15 minutes
+    st=$(aws ssm get-command-invocation --command-id "$cmd" --instance-id "$id" --query Status --output text 2>/dev/null || echo Pending)
+    case "$st" in Pending|InProgress|Delayed) sleep 5 ;; *) break ;; esac
+  done
   aws ssm get-command-invocation --command-id "$cmd" --instance-id "$id" \
     --query '[StandardOutputContent,StandardErrorContent]' --output text
 }
@@ -140,7 +144,39 @@ cmd_deploy() {
   cmd_status
 }
 
-cmd_update() { log "updating containers from $REPO@$REF"; ssm_run "/usr/local/bin/brainkb-monitoring-update"; }
+# The instance's updater: fetch the repository and run its deploy/instance-update.sh. The boot script in
+# monitoring-ec2.yaml installs the same thing; `update` reinstalls it, so instances created by an older
+# template pick up changes too.
+updater_script() {   # $1: tarball URL
+  cat <<EOS
+#!/bin/bash
+set -euo pipefail
+exec 9>/run/brainkb-monitoring-update.lock; flock 9
+export AWS_DEFAULT_REGION=$AWS_REGION DOMAIN=$DOMAIN
+export GRAFANA_SECRET=$(out GrafanaAdminPasswordSecret) USERS_SECRET=$(out GrafanaUsersSecret)
+export PROMETHEUS_RETENTION=$PROMETHEUS_RETENTION REGISTRY_SSM_PATH=$REGISTRY_SSM_PATH SETTINGS_PATH=$SETTINGS_SSM_PATH
+mkdir -p /opt/brainkb-monitoring && cd /opt/brainkb-monitoring
+curl -fsSL "$1" -o src.tgz
+rm -rf src.new && mkdir src.new && tar -xzf src.tgz -C src.new --strip-components=1
+rm -rf src && mv src.new src && rm -f src.tgz
+exec bash src/deploy/instance-update.sh
+EOS
+}
+
+cmd_update() {
+  # Run from the exact pushed commit: GitHub's download for a branch name can stay cached for minutes
+  # after a push, and the instance would rebuild from the previous version.
+  local sha boot pinned
+  sha=$(git ls-remote "https://github.com/$REPO.git" "$REF" | awk 'NR==1 {print $1}')
+  [ -n "$sha" ] || { echo "can't resolve $REPO@$REF" >&2; exit 1; }
+  if [ -n "$GRAFANA_USERS" ]; then
+    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/grafana-users" --type String --overwrite --value "$GRAFANA_USERS" >/dev/null
+  fi
+  boot=$(updater_script "https://codeload.github.com/$REPO/tar.gz/$REF" | base64 | tr -d '\n')
+  pinned=$(updater_script "https://codeload.github.com/$REPO/tar.gz/$sha" | base64 | tr -d '\n')
+  log "updating the instance from $REPO at ${sha:0:7}"
+  ssm_run "echo $boot | base64 -d > /usr/local/bin/brainkb-monitoring-update && chmod 755 /usr/local/bin/brainkb-monitoring-update && echo $pinned | base64 -d | bash 2>&1"
+}
 
 cmd_status() {
   aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].Outputs[].[OutputKey,OutputValue]' --output table
