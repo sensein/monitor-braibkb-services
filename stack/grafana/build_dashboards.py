@@ -319,6 +319,7 @@ DETAIL = dashboard("brainkb-service", "BrainKB service details", detail, [servic
 # run their own queries. Public dashboards don't support template variables, so this one has none.
 _id = 0
 ALL = 'service=~".+"'
+STATE = f'brainkb:service_state{{{ALL}}}'
 y = 0
 public = [
     panel("text", "", 0, y, 24, 4, [], options={"mode": "html", "content": (
@@ -326,22 +327,50 @@ public = [
         '<div style="display:flex;align-items:center;gap:18px">'
         '<img src="/public/img/brainkb/logo-light.png" alt="BrainKB" style="height:56px">'
         '<div><div style="font-size:22px;font-weight:600">Service status</div>'
-        '<div style="opacity:.75">Whether BrainKB services are up. <b style="color:#6a4ce2">Maintenance</b> is planned work '
-        '(upgrades, instance changes), not a failure, and is not counted as downtime.</div></div></div>'
-        '<a href="/d/brainkb-status" style="border:1px solid currentColor;border-radius:6px;padding:6px 14px;'
+        '<div style="opacity:.75">Whether BrainKB services are up right now, and how reliable they have been. '
+        '<b style="color:#6a4ce2">Maintenance</b> is planned work, not a failure, and is not counted as downtime.</div></div></div>'
+        # target=_self: a real page load, so the browser goes to the sign-in page instead of the public app shell
+        '<a href="/login" target="_self" style="border:1px solid currentColor;border-radius:6px;padding:6px 14px;'
         'text-decoration:none;opacity:.8">Team sign-in</a></div>')}, transparent=True),
 ]
 y += 4
-public.append(stat("Status", 0, y, 16, 5,
-                   [q(f'brainkb:service_state{{{ALL}}} {NAMED}', "{{name}}", instant=True)],
+public.append(stat("Current status", 0, y, 24, 5, [q(f'{STATE} {NAMED}', "{{name}}", instant=True)],
                    mappings=STATE_MAP, color_mode="background", text_mode="value_and_name",
                    text={"titleSize": 18, "valueSize": 30}, orientation="horizontal", no_value="Checking...",
                    desc="Up, down, or maintenance (planned work). Checked every 30 seconds."))
-public.append(stat("Uptime, last 30 days", 16, y, 8, 5,
-                   [q(f'avg_over_time(brainkb:service_up_counted{{{ALL}}}[30d]) * 100 {NAMED}', "{{name}}", instant=True)],
-                   unit="percent", decimals=2, thresholds=UPT, text_mode="value_and_name", orientation="horizontal",
-                   text={"titleSize": 16, "valueSize": 30}, no_value="–",
-                   desc="Share of health checks that passed. Planned maintenance is not counted."))
+y += 5
+# Time since the state last changed (e.g. "up for 3 days"); before any change, since monitoring began
+SINCE = (f'((time() - max_over_time(timestamp(changes({STATE}[2m]) > 0)[30d:1m])) '
+         f'or (time() - min_over_time(timestamp({STATE})[30d:1m]))) {NAMED}')
+public.append(stat("In its current state for", 0, y, 8, 5, [q(SINCE, "{{name}}", instant=True)],
+                   unit="dtdurations", text_mode="value_and_name", orientation="horizontal",
+                   text={"titleSize": 15, "valueSize": 24}, no_value="–",
+                   desc="How long each service has been in the state shown above."))
+public.append(panel("gauge", "Uptime, last 30 days", 8, y, 8, 5,
+                    [q(f'avg_over_time(brainkb:service_up_counted{{{ALL}}}[30d]) * 100 {NAMED}', "{{name}}", instant=True)],
+                    "Share of health checks that passed. Planned maintenance is not counted.",
+                    fieldConfig={"defaults": {"unit": "percent", "decimals": 2, "min": 90, "max": 100, "noValue": "–",
+                                              "color": {"mode": "thresholds"},
+                                              "thresholds": {"mode": "absolute", "steps": UPT}}, "overrides": []},
+                    options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+                             "showThresholdMarkers": False, "showThresholdLabels": False, "orientation": "auto",
+                             "sizing": "auto", "minVizHeight": 75, "minVizWidth": 75}))
+public.append(stat("Downtime, last 30 days", 16, y, 8, 5,
+                   [q(f'sum_over_time((1 - brainkb:service_up_counted{{{ALL}}})[30d:1m]) * 60 {NAMED}', "{{name}}", instant=True)],
+                   unit="dtdurations", text_mode="value_and_name", orientation="horizontal",
+                   text={"titleSize": 15, "valueSize": 24}, no_value="None", thresholds=[{"color": "text", "value": None}],
+                   desc="Total time the health check failed, outside planned maintenance."))
+y += 5
+public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 6,
+                    [q(f'{STATE} {NAMED}', "{{name}}", interval="5m")],
+                    "Green up, red down, violet maintenance, gray no data.",
+                    fieldConfig={"defaults": {"mappings": STATE_MAP, "color": {"mode": "thresholds"},
+                                              "thresholds": {"mode": "absolute", "steps": [{"color": NODATA, "value": None}]},
+                                              "custom": {"fillOpacity": 85, "lineWidth": 0}, "noValue": "No data yet"},
+                                 "overrides": []},
+                    options={"mergeValues": True, "showValue": "never", "alignValue": "left", "rowHeight": 0.8,
+                             "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
+                             "tooltip": {"mode": "single"}}))
 PUBLIC = dashboard("brainkb-public", "BrainKB status", public, [], "Public status of BrainKB services.")
 PUBLIC["refresh"] = "1m"
 PUBLIC["time"] = {"from": "now-30d", "to": "now"}

@@ -4,7 +4,7 @@ Prometheus and Grafana for BrainKB services, at **https://status.brainkb.org**.
 
 | Who | What they see |
 |---|---|
-| Everyone | A public status page: each service is up, down or in maintenance, plus its uptime over the last 30 days. Maintenance is planned work and doesn't count as downtime |
+| Everyone | A public status page: each service is up, down or in maintenance and for how long, its uptime and total downtime over the last 30 days, and a 30-day availability timeline. Maintenance is planned work and doesn't count as downtime |
 | Signed-in team members | All of Grafana: the overview (uptime, requests, response times, errors, maintenance, self-test, backups) and per-service details (routes, status codes, host, containers). Drag across a chart to zoom in; the time picker goes from 5 minutes to 90 days |
 
 How it works:
