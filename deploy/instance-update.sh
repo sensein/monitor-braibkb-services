@@ -33,7 +33,9 @@ REGISTRY_SSM=true
 REGISTRY_SSM_PATH=$REGISTRY_SSM_PATH
 EOF
 )
-docker compose -f stack/compose.yml --env-file stack/.env up -d --build --remove-orphans
+# --force-recreate: each update unpacks a fresh copy of the repo, and a running container's
+# folder mounts would keep pointing at the old, deleted copy (Grafana would never see new dashboards)
+docker compose -f stack/compose.yml --env-file stack/.env up -d --build --remove-orphans --force-recreate
 docker compose -f agent/compose.yml up -d --remove-orphans
 
 # Sign-in users: list in SSM $SETTINGS_PATH/grafana-users (set by deploy_monitoring.sh from GRAFANA_USERS)
