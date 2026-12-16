@@ -41,12 +41,12 @@
     "x": 0,
     "y": 0,
     "w": 24,
-    "h": 4
+    "h": 3
    },
    "targets": [],
    "options": {
     "mode": "html",
-    "content": "<div style=\"display:flex;align-items:center;justify-content:space-between;gap:16px;height:100%;flex-wrap:wrap\"><div style=\"display:flex;align-items:center;gap:18px\"><img src=\"/public/img/brainkb/logo-light.png\" alt=\"BrainKB\" style=\"height:56px\"><div><div style=\"font-size:22px;font-weight:600\">Service status</div><div style=\"opacity:.75\">Whether BrainKB services are up right now, and how reliable they have been. <b style=\"color:#6a4ce2\">Maintenance</b> is planned work, not a failure, and is not counted as downtime.</div></div></div><a href=\"/login\" target=\"_self\" style=\"border:1px solid currentColor;border-radius:6px;padding:6px 14px;text-decoration:none;opacity:.8\">Team sign-in</a></div>"
+    "content": "<div style=\"display:flex;flex-direction:column;justify-content:center;height:100%\"><div style=\"font-size:22px;font-weight:600\">Service status</div><div style=\"opacity:.75\">Whether BrainKB services are up right now, and how reliable they have been. <b style=\"color:#6a4ce2\">Maintenance</b> is planned work, not a failure, and is not counted as downtime.</div></div>"
    },
    "transparent": true
   },
@@ -61,7 +61,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 4,
+    "y": 3,
     "w": 24,
     "h": 5
    },
@@ -152,7 +152,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 9,
+    "y": 8,
     "w": 8,
     "h": 5
    },
@@ -222,7 +222,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 9,
+    "y": 8,
     "w": 8,
     "h": 5
    },
@@ -297,7 +297,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 9,
+    "y": 8,
     "w": 8,
     "h": 5
    },
@@ -367,7 +367,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 14,
+    "y": 13,
     "w": 24,
     "h": 6
    },

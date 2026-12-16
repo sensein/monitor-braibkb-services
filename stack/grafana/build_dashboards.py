@@ -322,18 +322,13 @@ ALL = 'service=~".+"'
 STATE = f'brainkb:service_state{{{ALL}}}'
 y = 0
 public = [
-    panel("text", "", 0, y, 24, 4, [], options={"mode": "html", "content": (
-        '<div style="display:flex;align-items:center;justify-content:space-between;gap:16px;height:100%;flex-wrap:wrap">'
-        '<div style="display:flex;align-items:center;gap:18px">'
-        '<img src="/public/img/brainkb/logo-light.png" alt="BrainKB" style="height:56px">'
-        '<div><div style="font-size:22px;font-weight:600">Service status</div>'
+    panel("text", "", 0, y, 24, 3, [], options={"mode": "html", "content": (
+        '<div style="display:flex;flex-direction:column;justify-content:center;height:100%">'
+        '<div style="font-size:22px;font-weight:600">Service status</div>'
         '<div style="opacity:.75">Whether BrainKB services are up right now, and how reliable they have been. '
-        '<b style="color:#6a4ce2">Maintenance</b> is planned work, not a failure, and is not counted as downtime.</div></div></div>'
-        # target=_self: a real page load, so the browser goes to the sign-in page instead of the public app shell
-        '<a href="/login" target="_self" style="border:1px solid currentColor;border-radius:6px;padding:6px 14px;'
-        'text-decoration:none;opacity:.8">Team sign-in</a></div>')}, transparent=True),
+        '<b style="color:#6a4ce2">Maintenance</b> is planned work, not a failure, and is not counted as downtime.</div></div>')}, transparent=True),
 ]
-y += 4
+y += 3
 public.append(stat("Current status", 0, y, 24, 5, [q(f'{STATE} {NAMED}', "{{name}}", instant=True)],
                    mappings=STATE_MAP, color_mode="background", text_mode="value_and_name",
                    text={"titleSize": 18, "valueSize": 30}, orientation="horizontal", no_value="Checking...",
