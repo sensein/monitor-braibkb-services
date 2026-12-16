@@ -1,0 +1,15 @@
+groups:
+  - name: brainkb-status
+    rules:
+      # 1 if the health check passes, 0 if not
+      - record: brainkb:service_up
+        expr: max by (service) (probe_success{job="probes"})
+      # 1 while a maintenance window is open
+      - record: brainkb:service_maintenance
+        expr: max by (service) (brainkb_maintenance)
+      # 0 down, 1 up, 2 maintenance (maintenance wins: planned work is not an outage)
+      - record: brainkb:service_state
+        expr: (brainkb:service_maintenance == 1) * 2 or brainkb:service_up
+      # Availability with maintenance left out; uptime = avg_over_time(brainkb:service_up_counted[30d])
+      - record: brainkb:service_up_counted
+        expr: brainkb:service_up unless on (service) (brainkb:service_maintenance == 1)

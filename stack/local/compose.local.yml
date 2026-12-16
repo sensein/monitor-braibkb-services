@@ -1,0 +1,17 @@
+# Local preview on a laptop: docker compose -f compose.yml -f local/compose.local.yml --env-file local/.env up -d --build
+# Adds a local agent on the stack's network and reads services from local/registry.d instead of SSM.
+services:
+  registry:
+    environment:
+      REGISTRY_SSM: "false"
+    volumes:
+      - ./local/registry.d:/registry.d:ro
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    command: [--collector.textfile.directory=/textfile]
+    volumes: ["./local/textfile:/textfile:ro"]
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    privileged: true
+    command: [--docker_only=true, --housekeeping_interval=30s, --store_container_labels=false]
+    volumes: ["/:/rootfs:ro", "/var/run:/var/run:ro", "/sys:/sys:ro", "/var/lib/docker/:/var/lib/docker:ro"]

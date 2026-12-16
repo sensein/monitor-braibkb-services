@@ -1,0 +1,37 @@
+# Targets are not listed here: the registry sidecar writes them to /targets from the service registry
+# (SSM /brainkb/monitoring/services/* and registry.d/*.json). Adding a service needs no change to this file.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: brainkb
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs: [{ targets: ["localhost:9090"] }]
+
+  - job_name: registry            # service list and maintenance windows
+    static_configs: [{ targets: ["registry:9105"] }]
+
+  - job_name: services            # each service's exporters: node (host), app (requests), containers (cAdvisor)
+    file_sd_configs:
+      - files: ["/targets/scrape.json"]
+        refresh_interval: 30s
+
+  - job_name: probes              # health URL of each service, checked from the monitoring stack
+    metrics_path: /probe
+    scrape_interval: 30s
+    scrape_timeout: 15s
+    file_sd_configs:
+      - files: ["/targets/probes.json"]
+        refresh_interval: 30s
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115

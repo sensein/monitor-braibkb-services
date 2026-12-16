@@ -1,59 +1,125 @@
-# BrainKB service status
+# BrainKB monitoring
 
-Public status page for BrainKB's services: current state, uptime, response times, errors, and incidents and maintenance over the last 90 days.
+Prometheus and Grafana for BrainKB services. Public, read-only dashboards are at **https://status.brainkb.org**.
 
-**Page:** https://sensein.github.io/monitor-braibkb-services/
+What you can see:
+- Whether each service is up, down or in maintenance.
+- Uptime over 24 hours, 7, 30 and 90 days, with maintenance not counted.
+- Requests, response times and errors.
+- Host and container resources.
+- Self-test and backup results.
 
-Today it monitors one service, the graph database (QLever and its REST API, deployed with [qlever-aws-test](https://github.com/sensein)'s `deploy/ec2`). More services are added in `services.json`.
-
-## How it works
+In Grafana, drag across any chart to zoom in. The time picker goes from 5 minutes to 90 days.
 
 ```
-QLever stack in AWS                         this repo (GitHub Actions, every 30 min)          GitHub Pages
-  host metrics, API request metrics,  ───►  collector/collect.py reads CloudWatch, SSM, EC2 ───►  site/ (static)
-  self-test, alarms, backups, drills        with a read-only role (OIDC, no stored keys)          + data/status.json
+            https://status.brainkb.org
+                       │  (existing ALB, host rule, *.brainkb.org certificate)
+┌──────────────────────▼──────────────────────┐        ┌────────────────────────────┐
+│ monitoring instance (t4g.small)             │ scrape │ service host (e.g. QLever) │
+│  Grafana :3000 ── Prometheus (90 days)      ├───────►│  agent: node-exporter :9100│
+│  blackbox (health checks every 30 s)        │        │         cAdvisor      :9102│
+│  registry (service list, maintenance)       │        │  app metrics          :9101│
+└──────────────┬──────────────────────────────┘        └──────────────┬─────────────┘
+               │ reads                                                │ registers itself
+               └────────────── SSM /brainkb/monitoring/services/<id> ◄┘
 ```
 
-- **Up or down** comes from a check on the server every minute (`QleverUp`). No heartbeat means down.
-- **Degraded** means the service answers but the 30-minute self-test failed (health, query, write and delete round trip, disk, backup age).
-- **Maintenance** is announced by the operators and shown as maintenance, not as an outage. It is left out of uptime.
-- **Requests, response times and errors** come from the API: one metric line per request.
-- Nothing private is published: no IP addresses, user names or query text.
+## Layout
 
-The page has filters for the service, the time range (24 hours to 90 days) and which charts to show, and the incident log filters by type. Every chart has a table view, and the page follows the system's light or dark theme (toggle top right).
+| Path | What it is |
+|---|---|
+| `stack/` | Prometheus, Grafana, blackbox exporter and the registry, as Docker Compose. Runs on the monitoring instance, or on a service host (QLever `MONITORING=same`) |
+| `agent/` | node-exporter and cAdvisor. Runs on every monitored host |
+| `stack/grafana/build_dashboards.py` | Generates the dashboards in `stack/grafana/dashboards/`. Edit this file, run it, commit both |
+| `stack/registry/` | Reads registered services and maintenance windows, then writes Prometheus targets and `brainkb_maintenance` metrics |
+| `deploy/` | The monitoring instance: CloudFormation template and `deploy_monitoring.sh` |
 
-## Announcing maintenance
+Nothing about a service is hard-coded. Each service registers itself, and the registry picks it up within 30 seconds. Replacing an instance, changing its type or its IP needs no change here.
 
-From the qlever-aws-test project:
+## Deploy the monitoring instance
 
 ```bash
-deploy/ec2/deploy_ec2_ebs.sh maintenance start "Upgrading the instance" 60   # now, expected 60 min
-deploy/ec2/deploy_ec2_ebs.sh maintenance end
-deploy/ec2/deploy_ec2_ebs.sh maintenance schedule 2026-12-20T02:00Z 120 "Instance upgrade"   # shown ahead of time
+cp deploy/config.example.env deploy/config.env   # set DOMAIN, ALB_NAME (existing ALB with an HTTPS listener)
+deploy/deploy_monitoring.sh deploy               # stack + ALB rule + DNS record, waits for Grafana
+deploy/deploy_monitoring.sh password             # Grafana admin password (user: admin)
+deploy/deploy_monitoring.sh update               # after pushing changes to main: re-fetch and restart
+deploy/deploy_monitoring.sh status
 ```
 
-`deploy`, `pause` and `resume` announce their own window. Alarm emails are paused while a window is open. The page picks the change up at its next run (within 30 minutes), or right away with **Actions → Update status page → Run workflow**.
+`deploy` does the following:
+- Looks up the load balancer's VPC, subnet, security group and HTTPS listener.
+- Checks that a listener certificate covers `DOMAIN`. Otherwise, set `CERTIFICATE_ARN`.
+- Creates the instance with an Elastic IP and a 20 GB data volume. The volume is snapshotted when the stack is deleted.
+- Adds a host-header rule to the listener and points `DOMAIN` at the load balancer.
 
-## Adding a service
+The instance runs this repository's `main` branch; set `REF` to pin another branch or tag.
 
-1. Add an entry to `services.json`:
-   ```json
-   { "id": "search-api", "name": "Search API", "description": "…", "type": "qlever-stack", "stack": "…", "region": "us-east-2" }
+Cost: about $12/month for t4g.small, $2 for disks and $3.60 for the Elastic IP. The ALB rule is free.
+
+## Add a microservice
+
+1. **Run the agent** on its host:
+   ```bash
+   docker compose -f agent/compose.yml up -d
    ```
-2. If it is a new kind of service, add a `collect_<type>` function to `collector/collect.py` that returns the same shape as `collect_qlever_stack` (status, components, summary, daily, hourly, fine, incidents, maintenance), and register it in `COLLECTORS`.
-3. If it lives in another AWS account or region, extend the read-only role (below).
+   It serves host metrics on :9100 and container metrics on :9102. Keep both ports closed to the internet. Allow only the monitoring instance's Elastic IP (`deploy_monitoring.sh status` shows it as `PublicIp`).
 
-## Setup (once)
+2. **Export request metrics** on a metrics port (QLever uses 9101), with these names, so the dashboards work without changes:
 
-1. **AWS role:** in qlever-aws-test, run `deploy/monitoring/deploy_status_role.sh`. It creates a read-only role that only this repo's `main` branch can assume, and prints its ARN.
-2. **Secret:** store that ARN as the repository secret `AWS_ROLE_ARN` (Settings → Secrets and variables → Actions).
-3. **Pages:** Settings → Pages → Source: **GitHub Actions** (needs a repository admin).
-4. Run the workflow once (Actions → Update status page → Run workflow).
+   | Metric | Labels | Type |
+   |---|---|---|
+   | `http_requests_total` | `route` (template, not the raw path), `method`, `status` | counter |
+   | `http_request_duration_seconds` | `route` | histogram |
+   | `http_response_bytes_total` | `route` | counter (optional) |
+   | `http_requests_in_progress` | | gauge (optional) |
+   | `query_failures_total` | `kind` | counter (optional) |
+
+   In Python, `prometheus_client` provides these. See `api/app/metrics.py` in qlever-aws-test for a FastAPI middleware.
+
+3. **Register** the service by writing one JSON document to SSM, from its deploy or boot script:
+   ```bash
+   aws ssm put-parameter --overwrite --type String --name /brainkb/monitoring/services/search-api --value '{
+     "id": "search-api", "name": "Search API", "description": "Monitoring BrainKB",
+     "health_url": "http://203.0.113.10/health",
+     "targets": {"node": "203.0.113.10:9100", "app": "203.0.113.10:9101", "containers": "203.0.113.10:9102"},
+     "maintenance_parameter": "/status/search-api/maintenance"}'
+   ```
+   - `health_url` is probed every 30 s. Any 2xx response means up. `"probe_module": "storage_ok"` also requires `"storage":"ok"` in the body.
+   - Use the host's private address if it shares the monitoring instance's VPC, otherwise its public address.
+   - Services outside AWS go in `stack/registry.d/<id>.json` with the same content.
+
+4. **Optional self-test:** write `brainkb_selftest_passed 1` (or 0) and `brainkb_selftest_timestamp_seconds` to a `.prom` file in the agent's textfile directory (`TEXTFILE_DIR`).
+
+## Maintenance
+
+A service is shown as **maintenance**, not down, while a window is open, and the window is left out of uptime. Windows are JSON in the SSM parameter named by `maintenance_parameter`:
+
+```json
+{"windows": [{"start": "2026-12-20T02:00:00Z", "expected_end": "2026-12-20T04:00:00Z", "message": "Instance upgrade"}]}
+```
+
+A window without `end` is open. Add `end` to close it. Windows starting within 7 days are listed as planned on the status page.
+
+For QLever, use the deploy script; `deploy`, `pause` and `resume` announce their own windows:
+```bash
+deploy/ec2/deploy_ec2_ebs.sh maintenance start "Upgrading the instance" 60
+deploy/ec2/deploy_ec2_ebs.sh maintenance end
+deploy/ec2/deploy_ec2_ebs.sh maintenance schedule 2026-12-20T02:00Z 120 "Instance upgrade"
+```
 
 ## Run locally
 
 ```bash
-pip install boto3
-python collector/collect.py --config services.json --out site/data/status.json   # needs AWS credentials
-python -m http.server -d site 8000                                                # open http://localhost:8000
+cd stack
+printf 'GRAFANA_ADMIN_PASSWORD=%s\nMONITORING_DATA=./local/data\n' "$(openssl rand -hex 12)" > local/.env
+docker compose -f compose.yml -f local/compose.local.yml --env-file local/.env up -d --build
+open http://localhost:3000        # dashboards open without login; admin password in local/.env
 ```
+
+The local preview reads services from `stack/local/registry.d/` and runs a local agent. To watch a different service, edit `graph-database.json`.
+
+## Security notes
+
+- Grafana is public read-only: anonymous visitors get the Viewer role and cannot edit or use Explore. Panels can still run PromQL queries through Grafana, so never put secrets in metric labels. The metrics here hold route templates, container names, service names and private addresses, not query text or users.
+- Prometheus (:9090) listens only on the instance itself. For ad-hoc queries, use an SSM port forward.
+- Admin login is over HTTPS through the load balancer. The password is in Secrets Manager.

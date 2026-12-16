@@ -1,0 +1,43 @@
+# BrainKB monitoring agent: runs on every monitored host. Exposes host metrics (node-exporter, :9100) and
+# per-container metrics (cAdvisor, :9102). Keep these ports closed to the internet: only the monitoring stack
+# (same host, or the monitoring instance's security group) should reach them.
+name: brainkb-agent
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "3" }
+
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=:${NODE_EXPORTER_PORT:-9100}
+      - --collector.textfile.directory=/textfile      # e.g. brainkb_selftest_passed from the service's own checks
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|var/lib/docker/.+|var/lib/containerd/.+)($|/)
+    volumes:
+      - /:/host:ro,rslave
+      - ${TEXTFILE_DIR:-/var/lib/node-exporter/textfile}:/textfile:ro
+    restart: unless-stopped
+    logging: *logging
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    privileged: true
+    devices: [/dev/kmsg]
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=30s
+      - --store_container_labels=false
+      - --disable_metrics=percpu,sched,tcp,udp,disk,diskIO,hugetlb,referenced_memory,cpu_topology,resctrl,advtcp,process
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    ports:
+      - "${CADVISOR_PORT:-9102}:8080"
+    restart: unless-stopped
+    logging: *logging

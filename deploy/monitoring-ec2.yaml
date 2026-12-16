@@ -1,0 +1,220 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  BrainKB monitoring: one small instance running Prometheus + Grafana (stack/) and the agent (agent/),
+  served at https://<Domain> through a rule on an existing Application Load Balancer. Deployed by deploy/deploy_monitoring.sh.
+
+Parameters:
+  InstanceType: { Type: String, Default: t4g.small }
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+  VpcId: { Type: AWS::EC2::VPC::Id, Description: VPC of the load balancer }
+  SubnetId: { Type: AWS::EC2::Subnet::Id, Description: Public subnet in that VPC }
+  AvailabilityZone: { Type: String, Description: Zone of SubnetId (for the data volume) }
+  AlbSecurityGroupId: { Type: AWS::EC2::SecurityGroup::Id, Description: Security group of the load balancer }
+  ListenerArn: { Type: String, Description: HTTPS listener of the load balancer }
+  RulePriority: { Type: Number, Default: 10, Description: Priority of the host rule on that listener (must be free) }
+  Domain: { Type: String, Default: status.brainkb.org }
+  CertificateArn:
+    Type: String
+    Default: ""
+    Description: Extra certificate to add to the listener; empty if a listener certificate already covers Domain
+  DataVolumeSizeGiB: { Type: Number, Default: 20, MinValue: 8 }
+  PrometheusRetention: { Type: String, Default: 90d }
+  RepoTarball:
+    Type: String
+    Default: https://codeload.github.com/sensein/monitor-braibkb-services/tar.gz/refs/heads/main
+    Description: Tarball of this repository; the instance runs stack/ and agent/ from it
+  RegistrySsmPath: { Type: String, Default: /brainkb/monitoring/services }
+
+Conditions:
+  HasCertificate: !Not [!Equals [!Ref CertificateArn, ""]]
+
+Resources:
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: BrainKB monitoring - Grafana from the load balancer only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, SourceSecurityGroupId: !Ref AlbSecurityGroupId, Description: Grafana via ALB }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}" }]
+
+  # Fixed address, so monitored services can allow exactly this source on their metrics ports
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}" }]
+
+  GrafanaAdminPassword:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub "Grafana admin password (${AWS::StackName})"
+      GenerateSecretString: { PasswordLength: 24, ExcludePunctuation: true }
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Policies:
+        - PolicyName: monitoring
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Registry
+                Effect: Allow
+                Action: [ssm:GetParametersByPath, ssm:GetParameter]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${RegistrySsmPath}"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${RegistrySsmPath}/*"
+              - Sid: MaintenanceWindows
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/qlever/*/maintenance"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/status/*/maintenance"
+              - Sid: GrafanaPassword
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref GrafanaAdminPassword
+              - Sid: OwnAddress
+                Effect: Allow
+                Action: ec2:AssociateAddress
+                Resource: "*"
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref Role] }
+
+  DataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      AvailabilityZone: !Ref AvailabilityZone
+      Size: !Ref DataVolumeSizeGiB
+      VolumeType: gp3
+      Encrypted: true
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-data" }]
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref SubnetId
+      SecurityGroupIds: [!Ref SecurityGroup]
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 2 }   # 2: the registry container uses the role
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, Encrypted: true }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}" }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          export AWS_DEFAULT_REGION=${AWS::Region}
+          dnf install -y docker
+          mkdir -p /usr/local/lib/docker/cli-plugins
+          curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
+            "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m)"
+          chmod 755 /usr/local/lib/docker/cli-plugins/docker-compose
+          printf '{"log-driver":"json-file","log-opts":{"max-size":"20m","max-file":"3"}}\n' > /etc/docker/daemon.json
+          mkdir -p /etc/systemd/system/docker.service.d
+          printf '[Unit]\nRequiresMountsFor=/data\n' > /etc/systemd/system/docker.service.d/data.conf
+
+          # Data volume (Prometheus TSDB, Grafana database): kept when the instance is replaced
+          VOL=${DataVolume}
+          DEV="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${!VOL//-/}"
+          for i in $(seq 1 120); do [ -e "$DEV" ] && break; sleep 5; done
+          blkid "$DEV" >/dev/null || mkfs.xfs -L monitoring "$DEV"
+          mkdir -p /data
+          grep -q " /data " /etc/fstab || echo "$DEV /data xfs defaults,nofail,noatime 0 2" >> /etc/fstab
+          mountpoint -q /data || mount /data
+          xfs_growfs /data || true
+          systemctl daemon-reload
+          systemctl enable --now docker
+
+          # Updater: fetch this repository, write .env, (re)start the stack and the agent. Rerun by `deploy_monitoring.sh update`.
+          cat > /usr/local/bin/brainkb-monitoring-update <<'EOS'
+          #!/bin/bash
+          set -euo pipefail
+          exec 9>/run/brainkb-monitoring-update.lock; flock 9
+          export AWS_DEFAULT_REGION=${AWS::Region}
+          mkdir -p /opt/brainkb-monitoring /data/monitoring/prometheus /data/monitoring/grafana /data/monitoring/targets \
+            /var/lib/node-exporter/textfile
+          cd /opt/brainkb-monitoring
+          curl -fsSL "${RepoTarball}" -o src.tgz
+          rm -rf src.new && mkdir src.new && tar -xzf src.tgz -C src.new --strip-components=1
+          rm -rf src && mv src.new src && rm -f src.tgz
+          pw=$(aws secretsmanager get-secret-value --secret-id ${GrafanaAdminPassword} --query SecretString --output text)
+          umask 077
+          cat > src/stack/.env <<EOF
+          GRAFANA_ADMIN_PASSWORD=$pw
+          GRAFANA_ROOT_URL=https://${Domain}/
+          GRAFANA_COOKIE_SECURE=true
+          MONITORING_DATA=/data/monitoring
+          PROMETHEUS_RETENTION=${PrometheusRetention}
+          AWS_REGION=${AWS::Region}
+          REGISTRY_SSM=true
+          REGISTRY_SSM_PATH=${RegistrySsmPath}
+          EOF
+          docker compose -f src/stack/compose.yml --env-file src/stack/.env up -d --build --remove-orphans
+          docker compose -f src/agent/compose.yml up -d --remove-orphans
+          docker image prune -f >/dev/null
+          docker compose -f src/stack/compose.yml --env-file src/stack/.env ps
+          EOS
+          chmod 755 /usr/local/bin/brainkb-monitoring-update
+          /usr/local/bin/brainkb-monitoring-update
+
+  VolumeAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties: { InstanceId: !Ref Instance, VolumeId: !Ref DataVolume, Device: /dev/sdf }
+
+  EipAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties: { AllocationId: !GetAtt ElasticIp.AllocationId, InstanceId: !Ref Instance }
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 3000
+      TargetType: instance
+      Targets: [{ Id: !Ref Instance, Port: 3000 }]
+      HealthCheckPath: /api/health
+      HealthCheckIntervalSeconds: 30
+      Matcher: { HttpCode: "200" }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-grafana" }]
+
+  ListenerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref ListenerArn
+      Priority: !Ref RulePriority
+      Conditions: [{ Field: host-header, HostHeaderConfig: { Values: [!Ref Domain] } }]
+      Actions: [{ Type: forward, TargetGroupArn: !Ref TargetGroup }]
+
+  ListenerCertificate:
+    Type: AWS::ElasticLoadBalancingV2::ListenerCertificate
+    Condition: HasCertificate
+    Properties:
+      ListenerArn: !Ref ListenerArn
+      Certificates: [{ CertificateArn: !Ref CertificateArn }]
+
+Outputs:
+  GrafanaUrl: { Value: !Sub "https://${Domain}/" }
+  PublicIp:
+    Description: Allow this address on the metrics ports of monitored services (e.g. QLever's MonitoringCidr)
+    Value: !Ref ElasticIp
+  SecurityGroupId: { Value: !Ref SecurityGroup }
+  InstanceId: { Value: !Ref Instance }
+  GrafanaAdminPasswordSecret: { Value: !Ref GrafanaAdminPassword }
+  RegistrySsmPath: { Value: !Ref RegistrySsmPath }

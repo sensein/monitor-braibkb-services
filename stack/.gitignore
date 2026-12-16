@@ -1,0 +1,5 @@
+data/
+.env
+local/.env
+local/data/
+local/textfile/

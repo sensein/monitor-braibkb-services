@@ -1,1 +1,3 @@
-site/data/
+.DS_Store
+deploy/config.env
+__pycache__/

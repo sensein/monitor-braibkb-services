@@ -1,0 +1,8 @@
+{
+  "id": "graph-database",
+  "name": "Graph database",
+  "description": "Monitoring BrainKB",
+  "health_url": "http://3.20.68.166/health",
+  "probe_module": "storage_ok",
+  "targets": { "node": "node-exporter:9100", "containers": "cadvisor:8080" }
+}
