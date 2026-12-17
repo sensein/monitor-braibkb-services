@@ -13,7 +13,7 @@ account added on People.
 
 Everything is kept in one JSON file on the data volume (MANAGED_FILE):
   {"services":    {"<id>": {service document, as in registry.py}},
-   "overrides":   {"<id>": {"public": true|false}},          # for services registered by their own deploy
+   "overrides":   {"<id>": {"public": true|false, "name": "..."}},          # for services registered by their own deploy
    "maintenance": {"<id>": [{"start", "end"?, "message"}]}}
 """
 from __future__ import annotations
@@ -182,17 +182,21 @@ input[type=text],input[type=url],input[type=datetime-local],select,textarea{widt
 border:1px solid #d0d7de;border-radius:6px;font:inherit;background:#fff}.row{display:grid;
 grid-template-columns:1fr 1fr 1fr;gap:14px}.check{display:flex;gap:8px;align-items:center;margin-top:16px;
 font-weight:600}.msg{padding:10px 14px;border-radius:6px;margin-bottom:16px;background:#e3effc;color:#1b5fae}
-.msg.err{background:#fde8e8;color:#a32222}.actions{display:flex;gap:8px;flex-wrap:wrap}
+.msg.err{background:#fde8e8;color:#a32222}form.rename{display:flex;gap:6px}form.rename input{width:190px;padding:5px 8px}.actions{display:flex;gap:8px;flex-wrap:wrap}
 """
 
 
-def page(title: str, body: str, msg: str = "", err: bool = False) -> str:
+ADMIN_NAV = '<a href="/manage/">Services</a><a href="/manage/people">People</a><a href="/d/brainkb-status">Dashboards</a>'
+
+
+def page(title: str, body: str, msg: str = "", err: bool = False, admin: bool = True) -> str:
+    """admin=False: a page anyone may reach (sign-in errors, not allowed): only the link to the public status page."""
     note = f'<div class="msg{" err" if err else ""}">{e(msg)}</div>' if msg else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} · BrainKB monitoring</title>
 <link rel="icon" href="/public/img/fav32.png"><style>{CSS}</style></head><body>
-<header><a href="/manage/"><img src="/public/img/brainkb/logo-light.png" alt="BrainKB"></a>
-<nav><a href="/manage/">Services</a><a href="/manage/people">People</a><a href="/d/brainkb-status">Dashboards</a><a href="/">Public status page</a></nav></header>
+<header><a href="{"/manage/" if admin else "/"}"><img src="/public/img/brainkb/logo-light.png" alt="BrainKB"></a>
+<nav>{ADMIN_NAV if admin else ""}<a href="/">Public status page</a></nav></header>
 <main>{note}{body}</main></body></html>"""
 
 
@@ -206,8 +210,15 @@ def all_services(registered: list[dict], d: dict) -> list[dict]:
         sid = s["id"]
         s["_managed"] = sid in d["services"]
         s["_public"] = is_public(s, d)
+        s["_deploy_name"] = s.get("name", sid)
+        s["name"] = display_name(s, d)
         out.append(s)
     return sorted(out, key=lambda s: s.get("name", s["id"]).lower())
+
+
+def display_name(s: dict, d: dict) -> str:
+    """The name shown everywhere: an admin's rename on /manage wins over the name its deploy registered."""
+    return d["overrides"].get(s["id"], {}).get("name") or s.get("name") or s["id"]
 
 
 def is_public(s: dict, d: dict) -> bool:
@@ -233,7 +244,10 @@ def view_list(registered: list[dict], msg="", err=False) -> str:
         edit = (f'<a class="btn sec" href="/manage/edit?id={urllib.parse.quote(sid)}">Edit</a>' if s["_managed"] else
                 f'<form class="inline" method="post" action="/manage/public"><input type="hidden" name="id" value="{e(sid)}">'
                 f'<input type="hidden" name="public" value="{"0" if s["_public"] else "1"}">'
-                f'<button class="sec">{"Hide from public page" if s["_public"] else "Show on public page"}</button></form>')
+                f'<button class="sec">{"Hide from public page" if s["_public"] else "Show on public page"}</button></form>'
+                f'<form class="inline rename" method="post" action="/manage/rename"><input type="hidden" name="id" value="{e(sid)}">'
+                f'<input type="text" name="name" value="{e(s["name"])}" aria-label="Name" placeholder="{e(s["_deploy_name"])}">'
+                f'<button class="sec">Rename</button></form>')
         rows.append(f"""<tr><td><b>{e(s.get("name", sid))}</b><br><small>{e(sid)}</small></td>
 <td>{pill}{maint}</td><td><small>{e(s.get("health_url", "-"))}</small><br><small>{e(CHECKS.get(s.get("probe_module", "http_2xx"), ""))}</small></td>
 <td>{pub}<br>{src}</td><td class="actions">{edit}
@@ -464,7 +478,7 @@ def handle_sso(h, path: str, qs: dict) -> None:
     def html(code: int, title: str, text: str, extra=()):
         respond(code, [("Content-Type", "text/html; charset=utf-8"), *extra],
                 page(title, f"<h1>{e(title)}</h1><p>{e(text)}</p><p><a class=\"btn\" href=\"/\">Status page</a> "
-                            f"<a class=\"btn sec\" href=\"/manage/sso/start\">Try again</a></p>"))
+                            f"<a class=\"btn sec\" href=\"/manage/sso/start\">Try again</a></p>", admin=False))
 
     if path == "/manage/sso/check":          # asked by the gateway on every signed-in request
         email = sso.read_session(sso.cookies(h.headers).get(sso.COOKIE, ""))
@@ -553,6 +567,20 @@ def do_delete(sid: str) -> str:
     return f"Stopped monitoring {sid}. Its history stays in Prometheus until it ages out."
 
 
+def do_rename(sid: str, name: str) -> str:
+    """Rename a service its deploy registered; an empty name goes back to the deploy's."""
+    name = name.strip()[:80]
+    with _lock:
+        d = load()
+        ov = d["overrides"].setdefault(sid, {})
+        if name:
+            ov["name"] = name
+        else:
+            ov.pop("name", None)
+        save(d)
+    return f"Renamed {sid} to {name}." if name else f"{sid} uses the name its deploy registered again."
+
+
 def do_public(sid: str, public: bool) -> str:
     with _lock:
         d = load()
@@ -624,7 +652,7 @@ def handle(h, registered_fn, refresh_fn) -> None:
     if not me:
         if signed_in(h.headers):
             send(page("Not allowed", "<h1>Admins only</h1><p>Managing services and people needs the Admin role. "
-                      "Ask an admin to give you that role on the People page.</p>"), 403)
+                      "Ask an admin to give you that role.</p>", admin=False), 403)
         else:
             h.send_response(303)
             h.send_header("Location", "/login")
@@ -653,6 +681,8 @@ def handle(h, registered_fn, refresh_fn) -> None:
             msg = do_delete(f.get("id", ""))
             refresh_fn()
             send(view_list(registered_fn(), msg))
+        elif path == "/manage/rename":
+            msg = do_rename(f.get("id", ""), f.get("name", ""))
         elif path == "/manage/public":
             msg = do_public(f.get("id", ""), f.get("public") == "1")
             refresh_fn()

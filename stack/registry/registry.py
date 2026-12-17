@@ -150,7 +150,7 @@ def _refresh() -> None:
             probes.append({"targets": [s["health_url"]],
                            "labels": {"service": sid, "__param_module": s.get("probe_module", "http_2xx")}})
         public = "true" if manage.is_public(s, managed) else "false"
-        lines.append(f'brainkb_service_info{{service="{esc(sid)}",name="{esc(s.get("name", sid))}",'
+        lines.append(f'brainkb_service_info{{service="{esc(sid)}",name="{esc(manage.display_name(s, managed))}",'
                      f'description="{esc(s.get("description"))}",public="{public}"}} 1')
         active = 0
         for w in windows_for(s, managed):

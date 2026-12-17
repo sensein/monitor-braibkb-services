@@ -354,42 +354,61 @@ public = [
         '<b style="color:#6a4ce2">Maintenance</b> is planned work, not a failure, and is not counted as downtime.</div></div>')}, transparent=True),
 ]
 y += 3
-public.append(stat("Current status", 0, y, 24, 5, [q(f'{STATE} {PUB_NAMED}', "{{name}}", instant=True)],
-                   mappings=STATE_MAP, color_mode="background", text_mode="value_and_name",
-                   text={"titleSize": 18, "valueSize": 30}, orientation="horizontal", no_value="Checking...",
-                   desc="Up, down, or maintenance (planned work). Checked every 30 seconds."))
-y += 5
-# Time since the state last changed (e.g. "up for 3 days"); before any change, since monitoring began
+# One line for the whole site: anything down beats maintenance beats all up
+public.append(stat("", 0, y, 24, 2, [q(
+    f'(clamp_max(count(({STATE} {PUB_NAMED}) == 0), 1)) or (clamp_max(count(({STATE} {PUB_NAMED}) == 2), 1) * 2) '
+    f'or (count({STATE} {PUB_NAMED}) * 0)', instant=True)],
+    mappings=[{"type": "value", "options": {
+        "0": {"text": "All services are operational", "color": UP, "index": 0},
+        "1": {"text": "Some services are down", "color": DOWN, "index": 1},
+        "2": {"text": "Planned maintenance in progress", "color": MAINT, "index": 2}}}],
+    color_mode="background", text_mode="value", text={"valueSize": 20}, no_value="Checking..."))
+y += 2
+# One row per service. Every query keeps only the name label so the table can join them.
+def per_service(expr, ref):
+    return q(f'max by (name) ({expr} {PUB_NAMED})', ref=ref, instant=True, fmt="table")
+COUNTED = f'brainkb:service_up_counted{{{ALL}}}'
 SINCE = (f'((time() - max_over_time(timestamp(changes({STATE}[2m]) > 0)[30d:1m])) '
-         f'or (time() - min_over_time(timestamp({STATE})[30d:1m]))) {PUB_NAMED}')
-public.append(stat("In its current state for", 0, y, 8, 5, [q(SINCE, "{{name}}", instant=True)],
-                   unit="dtdurations", text_mode="value_and_name", orientation="horizontal",
-                   text={"titleSize": 15, "valueSize": 24}, no_value="–",
-                   desc="How long each service has been in the state shown above."))
-public.append(panel("gauge", "Uptime, last 30 days", 8, y, 8, 5,
-                    [q(f'avg_over_time(brainkb:service_up_counted{{{ALL}}}[30d]) * 100 {PUB_NAMED}', "{{name}}", instant=True)],
-                    "Share of health checks that passed. Planned maintenance is not counted.",
-                    fieldConfig={"defaults": {"unit": "percent", "decimals": 2, "min": 90, "max": 100, "noValue": "–",
-                                              "color": {"mode": "thresholds"},
-                                              "thresholds": {"mode": "absolute", "steps": UPT}}, "overrides": []},
-                    options={"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
-                             "showThresholdMarkers": False, "showThresholdLabels": False, "orientation": "auto",
-                             "sizing": "auto", "minVizHeight": 75, "minVizWidth": 75}))
-public.append(stat("Downtime, last 30 days", 16, y, 8, 5,
-                   [q(f'sum_over_time((1 - brainkb:service_up_counted{{{ALL}}})[30d:1m]) * 60 {PUB_NAMED}', "{{name}}", instant=True)],
-                   unit="dtdurations", text_mode="value_and_name", orientation="horizontal",
-                   text={"titleSize": 15, "valueSize": 24}, no_value="None", thresholds=[{"color": "text", "value": None}],
-                   desc="Total time the health check failed, outside planned maintenance."))
-y += 5
-public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 6,
+         f'or (time() - min_over_time(timestamp({STATE})[30d:1m])))')
+def col(name, *props):
+    return {"matcher": {"id": "byName", "options": name}, "properties": list(props)}
+public.append(panel(
+    "table", "Services", 0, y, 24, 8,
+    [per_service(STATE, "A"), per_service(f'avg_over_time({COUNTED}[30d]) * 100', "B"),
+     per_service(f'sum_over_time((1 - {COUNTED})[30d:1m]) * 60', "C"), per_service(SINCE, "D")],
+    "Checked every 30 seconds. Uptime and downtime cover the last 30 days and leave out planned maintenance.",
+    fieldConfig={"defaults": {"noValue": "–", "custom": {"align": "left", "cellOptions": {"type": "auto"}}},
+                 "overrides": [
+                     col("Status", {"id": "mappings", "value": STATE_MAP},
+                         {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                         {"id": "color", "value": {"mode": "thresholds"}},
+                         {"id": "thresholds", "value": {"mode": "absolute", "steps": [{"color": NODATA, "value": None}]}},
+                         {"id": "custom.width", "value": 180}),
+                     col("Uptime (30 days)", {"id": "unit", "value": "percent"}, {"id": "decimals", "value": 2},
+                         {"id": "custom.cellOptions", "value": {"type": "color-text"}},
+                         {"id": "color", "value": {"mode": "thresholds"}},
+                         {"id": "thresholds", "value": {"mode": "absolute", "steps": UPT}}),
+                     col("Downtime (30 days)", {"id": "unit", "value": "dtdurations"}, {"id": "noValue", "value": "None"}),
+                     col("In this state for", {"id": "unit", "value": "dtdurations"}),
+                 ]},
+    options={"showHeader": True, "cellHeight": "md", "footer": {"show": False},
+             "sortBy": [{"displayName": "Service", "desc": False}]},
+    transformations=[{"id": "merge", "options": {}},
+                     {"id": "organize", "options": {
+                         "excludeByName": {"Time": True},
+                         "indexByName": {"name": 0, "Value #A": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4},
+                         "renameByName": {"name": "Service", "Value #A": "Status", "Value #B": "Uptime (30 days)",
+                                          "Value #C": "Downtime (30 days)", "Value #D": "In this state for"}}}]))
+y += 8
+public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 9,
                     [q(f'{STATE} {PUB_NAMED}', "{{name}}", interval="5m")],
                     "Green up, red down, violet maintenance, gray no data.",
                     fieldConfig={"defaults": {"mappings": STATE_MAP, "color": {"mode": "thresholds"},
                                               "thresholds": {"mode": "absolute", "steps": [{"color": NODATA, "value": None}]},
                                               "custom": {"fillOpacity": 85, "lineWidth": 0}, "noValue": "No data yet"},
                                  "overrides": []},
-                    options={"mergeValues": True, "showValue": "never", "alignValue": "left", "rowHeight": 0.8,
-                             "legend": {"showLegend": True, "displayMode": "list", "placement": "bottom"},
+                    options={"mergeValues": True, "showValue": "never", "alignValue": "left", "rowHeight": 0.7,
+                             "legend": {"showLegend": False},
                              "tooltip": {"mode": "single"}}))
 PUBLIC = dashboard("brainkb-public", "BrainKB status", public, [], "Public status of BrainKB services.")
 PUBLIC["refresh"] = "1m"
