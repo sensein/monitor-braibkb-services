@@ -43,7 +43,8 @@ ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 TARGET_RE = re.compile(r"^[A-Za-z0-9.\-]+:[0-9]{1,5}$")
 CHECKS = {"http_2xx": "Answers with HTTP 2xx",
           "storage_ok": "Answers 2xx and reports \"storage\": \"ok\" (BrainKB graph API /health)",
-          "reachable": "Answers at all, also with a login request (401/403): services behind a login"}
+          "reachable": "Answers at all, also with a login request (401/403): services behind a login",
+          "postgres_up": "PostgreSQL answers (postgres-exporter's /metrics reports pg_up 1)"}
 _lock = threading.Lock()
 
 
