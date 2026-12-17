@@ -12,7 +12,7 @@ How it works:
 - Visitors to `https://status.brainkb.org/` without a Grafana session are redirected to the public dashboard `/public-dashboards/<token>`. The token is in `stack/grafana/public.json`.
 - The public page shows only its own panels. Visitors can't open other dashboards or run their own queries.
 - Signed-in users land on the overview. The public page links to sign-in ("Team sign-in"); the overview links admins to "Manage services".
-- Sign-in is with Globus once a Globus app is configured, otherwise with passwords. Only people with an account can sign in; see [Sign-in and people](#sign-in-and-people).
+- Sign-in is with BrainKB (its Globus sign-in) once `BRAINKB_AUTH_URL` is set, otherwise with passwords. See [Sign-in and people](#sign-in-and-people).
 
 ```
             https://status.brainkb.org
@@ -59,16 +59,13 @@ deploy/deploy_monitoring.sh status
 
 **Everyone else** is added by an admin on `/manage` → People, as Admin (manage services and people), Editor (edit dashboards) or Viewer. Removing someone there ends their access. No config change or redeploy is needed.
 
-**Globus sign-in.** Register an app at https://app.globus.org/settings/developers ("Register a portal, science gateway, or other application you host"):
-- redirect URL `https://status.brainkb.org/login/generic_oauth`;
-- scopes are requested by Grafana: `openid profile email`.
+**Sign in with BrainKB.** Monitoring can use BrainKB's own sign-in (user-management, with Globus), so there is one list of people and roles for all of BrainKB:
+- set `BRAINKB_AUTH_URL` (for example `https://usermanagement.brainkb.org`) in `deploy/config.env` and run `deploy_monitoring.sh update`;
+- in BrainKB's user-management settings, add `https://<DOMAIN>/manage/sso/callback` to `USERMANAGEMENT_CLI_RETURN_URLS` and `monitoring` to `USERMANAGEMENT_TOKEN_AUDIENCES`.
 
-Put its client ID and a client secret in `deploy/config.env` as `GLOBUS_CLIENT_ID` and `GLOBUS_CLIENT_SECRET`, then run `deploy_monitoring.sh update`. The secret is stored as an encrypted SSM parameter. From then on:
-- the sign-in page shows only "Sign in with Globus"; the password form is off;
-- a person gets in only if the email of their Globus identity matches an account (super admin or added on People). Globus never creates accounts by itself;
-- roles stay as set on the People page.
+Then "Team sign-in" goes to BrainKB. BrainKB SuperAdmins become monitoring super admins and BrainKB Admins become admins; if they lose that role in BrainKB, they lose it here at their next sign-in. Anyone else gets in only if an admin added them on People. How it works: `stack/registry/sso.py` exchanges BrainKB's sign-in code for a `monitoring` access token, sets a signed 12-hour cookie, and the gateway passes the person's email to Grafana (auth proxy); a client can't set that header itself. `/login?local=1` keeps the password form for the built-in admin.
 
-**Without Globus**, people sign in with their email and a generated password: super admins' passwords are printed by `deploy_monitoring.sh users`, and the People page shows a new person's password once, when they are added.
+**Without BrainKB sign-in**, people sign in with their email and a generated password: super admins' passwords are printed by `deploy_monitoring.sh users`, and the People page shows a new person's password once, when they are added.
 
 The built-in `admin` account (`deploy_monitoring.sh password`) is for the deploy scripts and emergencies.
 
@@ -160,6 +157,6 @@ The local preview reads services from `stack/local/registry.d/` and runs a local
 
 - Anonymous access is off. The public sees only the shared status dashboard, whose queries are fixed. Everything else needs a sign-in. Still, never put secrets in metric labels.
 - Prometheus (:9090) listens only on the instance itself. For ad-hoc queries, use an SSM port forward.
-- Sign-in is over HTTPS through the load balancer. The `admin` password (`deploy_monitoring.sh password`) and the super admins' passwords are in Secrets Manager; the Globus client secret is an encrypted SSM parameter.
+- Sign-in is over HTTPS through the load balancer. The `admin` password (`deploy_monitoring.sh password`) and the super admins' passwords are in Secrets Manager; BrainKB sign-in sessions are signed cookies (12 hours).
 - The manage page asks Grafana whether the visitor's own session belongs to an admin, on every request. It refuses form posts from other sites.
 - Services that aren't public are filtered out in the public page's queries, so their names never reach it.

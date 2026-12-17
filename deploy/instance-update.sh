@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs on the monitoring instance (from /opt/brainkb-monitoring/src, freshly downloaded by brainkb-monitoring-update):
-# writes stack/.env, starts the stack and the agent, and sets up sign-in (Globus, or password users).
+# writes stack/.env, starts the stack and the agent, and sets up sign-in (BrainKB, or password users).
 # Environment from the updater: AWS_DEFAULT_REGION DOMAIN GRAFANA_SECRET USERS_SECRET PROMETHEUS_RETENTION
 #                               REGISTRY_SSM_PATH SETTINGS_PATH
 set -euo pipefail
@@ -24,9 +24,9 @@ fi
 pw=$(aws secretsmanager get-secret-value --secret-id "$GRAFANA_SECRET" --query SecretString --output text)
 param() { aws ssm get-parameter --name "$SETTINGS_PATH/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null || true; }
 users=$(param grafana-users)
-# Sign-in with Globus when its client is configured (deploy_monitoring.sh stores it from deploy/config.env)
-globus_id=$(param globus-client-id); globus_secret=$(param globus-client-secret)
-globus=false; [ -n "$globus_id" ] && [ -n "$globus_secret" ] && globus=true
+# Sign-in through BrainKB when its user-management address is set (deploy_monitoring.sh, from deploy/config.env)
+auth_url=$(param brainkb-auth-url)
+sso=false; [ -n "$auth_url" ] && sso=true
 ( umask 077; cat > stack/.env <<EOF
 GRAFANA_ADMIN_PASSWORD=$pw
 GRAFANA_ROOT_URL=https://$DOMAIN/
@@ -36,9 +36,9 @@ PROMETHEUS_RETENTION=$PROMETHEUS_RETENTION
 AWS_REGION=$AWS_DEFAULT_REGION
 REGISTRY_SSM=true
 REGISTRY_SSM_PATH=$REGISTRY_SSM_PATH
-GLOBUS_ENABLED=$globus
-GLOBUS_CLIENT_ID=$globus_id
-GLOBUS_CLIENT_SECRET=$globus_secret
+BRAINKB_AUTH_URL=$auth_url
+SSO_ENABLED=$sso
+GRAFANA_SIGNOUT_URL=/manage/sso/logout
 GRAFANA_USERS=$users
 EOF
 )
@@ -48,7 +48,8 @@ docker compose -f stack/compose.yml --env-file stack/.env up -d --build --remove
 docker compose -f agent/compose.yml up -d --remove-orphans
 
 # Super admins: GRAFANA_USERS (SSM $SETTINGS_PATH/grafana-users), created or fixed up at every update. Admins add
-# more people on /manage. With Globus only existing accounts can sign in; passwords matter only without Globus.
+# more people on /manage. With BrainKB sign-in, BrainKB SuperAdmins/Admins also get in; passwords matter only
+# without it.
 GRAFANA_ADMIN_PASSWORD="$pw" GRAFANA_USERS="$users" USERS_SECRET="$USERS_SECRET" bash stack/grafana/sync_users.sh
 GRAFANA_ADMIN_PASSWORD="$pw" bash stack/grafana/publish_status.sh
 

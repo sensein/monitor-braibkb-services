@@ -4,6 +4,12 @@ modules:
     timeout: 10s
     http:
       preferred_ip_protocol: ip4
+  reachable:                      # answers at all: 2xx, or asks for a login (a service behind auth or nginx)
+    prober: http
+    timeout: 10s
+    http:
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 201, 202, 204, 301, 302, 307, 308, 401, 403]
   storage_ok:                     # QLever API: /health must also report the storage backend as ok
     prober: http
     timeout: 10s

@@ -45,7 +45,8 @@ services:
       MANAGED_FILE: /managed/services.json      # services, visibility and maintenance set by admins on /manage
       GRAFANA_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}   # /manage People: add accounts
       SUPER_ADMINS: ${GRAFANA_USERS:-}          # from the deploy config; shown as fixed on /manage
-      GLOBUS_ENABLED: ${GLOBUS_ENABLED:-false}
+      BRAINKB_AUTH_URL: ${BRAINKB_AUTH_URL:-}     # BrainKB user-management, e.g. https://usermanagement.brainkb.org
+      PUBLIC_URL: ${GRAFANA_ROOT_URL:-}          # where the browser comes back after sign-in
     user: "0"
     volumes:
       - ${REGISTRY_DIR:-./registry.d}:/registry.d:ro
@@ -73,27 +74,21 @@ services:
       GF_SECURITY_DISABLE_GRAVATAR: "true"
       GF_SECURITY_COOKIE_SECURE: ${GRAFANA_COOKIE_SECURE:-false}
       GF_HELP_ENABLED: "false"
-      # Sign-in with Globus (when GLOBUS_CLIENT_ID is set). Only people who already have a Grafana account can
-      # sign in: super admins from GRAFANA_USERS, plus anyone an admin adds on /manage (People). Roles are kept
-      # in Grafana, not taken from Globus.
-      GF_AUTH_GENERIC_OAUTH_ENABLED: ${GLOBUS_ENABLED:-false}
-      GF_AUTH_GENERIC_OAUTH_NAME: Globus
-      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: ${GLOBUS_CLIENT_ID:-}
-      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ${GLOBUS_CLIENT_SECRET:-}
-      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile email
-      GF_AUTH_GENERIC_OAUTH_AUTH_URL: https://auth.globus.org/v2/oauth2/authorize
-      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: https://auth.globus.org/v2/oauth2/token
-      GF_AUTH_GENERIC_OAUTH_API_URL: https://auth.globus.org/v2/oauth2/userinfo
-      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
-      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "false"
-      GF_AUTH_GENERIC_OAUTH_SKIP_ORG_ROLE_SYNC: "true"
-      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: email
-      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email
-      GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name
-      GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP: "true"     # links an existing account with the same email
-      GF_AUTH_DISABLE_LOGIN_FORM: ${GLOBUS_ENABLED:-false}   # with Globus, no password sign-in
+      # Sign-in through BrainKB (when BRAINKB_AUTH_URL is set): the admin page's sign-in bridge (/manage/sso)
+      # signs people in with BrainKB's user-management (Globus), and the gateway then tells Grafana who they
+      # are in X-BrainKB-User. Only the gateway can set that header. Accounts must exist in Grafana (BrainKB
+      # SuperAdmins and Admins get one at sign-in; others are added on /manage -> People).
+      GF_AUTH_PROXY_ENABLED: ${SSO_ENABLED:-false}
+      GF_AUTH_PROXY_HEADER_NAME: X-BrainKB-User
+      GF_AUTH_PROXY_HEADER_PROPERTY: email
+      GF_AUTH_PROXY_AUTO_SIGN_UP: "false"
+      GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN: "true"           # a normal Grafana session after the first request
+      GF_AUTH_SIGNOUT_REDIRECT_URL: ${GRAFANA_SIGNOUT_URL:-}
     volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources/prometheus.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      # More data sources from the deploy (e.g. a read-only PostgreSQL), shown under Connections -> Data sources
+      - ${EXTRA_DATASOURCES:-./grafana/no-extra-datasources.yml}:/etc/grafana/provisioning/datasources/extra.yml:ro
       - ./grafana/dashboards:/etc/grafana/dashboards:ro
       - ./grafana/brand:/usr/share/grafana/public/img/brainkb:ro                       # BrainKB logo for panels
       - ./grafana/brand/grafana_icon.svg:/usr/share/grafana/public/img/grafana_icon.svg:ro   # top-left icon
@@ -108,6 +103,8 @@ services:
   # Front door on GRAFANA_PORT: /manage goes to the admin page (registry), everything else to Grafana
   gateway:
     image: caddy:2.9
+    environment:
+      SSO_ENABLED: ${SSO_ENABLED:-false}
     volumes:
       - ./caddy/gateway.Caddyfile:/etc/caddy/Caddyfile:ro
     ports:

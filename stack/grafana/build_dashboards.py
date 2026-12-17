@@ -223,6 +223,26 @@ status += [
     stat("Registered services", 12, y + 4, 12, 4, [q("count(brainkb_service_info)", instant=True)], decimals=0,
          desc="Services that registered with the monitoring stack."),
 ]
+y += 8
+# Databases: PostgreSQL through postgres-exporter (the agent's postgres profile), graph stores through the
+# textfile metrics their hosts write (brainkb_graph_records, brainkb_backup_age_hours). Empty until a service
+# registers such an endpoint.
+status += [
+    row("Databases", y),
+    stat("PostgreSQL", 0, y + 1, 6, 4, [q(f'pg_up{{{SEL}}}', "{{service}}", instant=True)],
+         mappings=[{"type": "value", "options": {"1": {"text": "Up", "color": UP}, "0": {"text": "Down", "color": DOWN}}}],
+         color_mode="background", text_mode="value_and_name", text={"titleSize": 13, "valueSize": 22}, no_value="No exporter",
+         desc="Whether postgres-exporter can reach the database."),
+    timeseries("PostgreSQL connections", 6, y + 1, 9, 8,
+               [q(f'sum by (service, state) (pg_stat_activity_count{{{SEL}}})', "{{service}} {{state}}")],
+               label="connections", color=None, desc="Open connections by state."),
+    timeseries("PostgreSQL database size", 15, y + 1, 9, 8,
+               [q(f'sum by (service, datname) (pg_database_size_bytes{{{SEL},datname!~"template.*"}})', "{{service}} {{datname}}")],
+               unit="bytes", label="size", color=None),
+    stat("Graph records", 0, y + 5, 6, 4, [q(f'brainkb_graph_records{{{SEL}}}', "{{service}}", instant=True)],
+         decimals=0, text_mode="value_and_name", no_value="No data",
+         desc="Records (quads) in the graph store, counted every 15 minutes on its server."),
+]
 STATUS = dashboard("brainkb-status", "BrainKB overview", status, [service_var(True)],
                    "All services: state, uptime, traffic, errors, checks.",
                    links=[{"title": "Service details", "type": "link", "url": "/d/brainkb-service?${service:queryparam}&${__url_time_range}",

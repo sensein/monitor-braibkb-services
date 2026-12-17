@@ -6,8 +6,10 @@ can:
   - choose which services appear on the public status page;
   - schedule maintenance for any service, including self-registered ones such as the graph database;
   - add and remove the people who may sign in (People). Super admins come from the deploy config
-    (SUPER_ADMINS = GRAFANA_USERS) and cannot be removed here. With Globus sign-in, only people with an account
-    can sign in, so this list is the allowlist.
+    (SUPER_ADMINS = GRAFANA_USERS) and cannot be removed here.
+
+Sign-in through BrainKB (sso.py): BrainKB SuperAdmins and Admins get in with that role; anyone else needs an
+account added on People.
 
 Everything is kept in one JSON file on the data volume (MANAGED_FILE):
   {"services":    {"<id>": {service document, as in registry.py}},
@@ -27,11 +29,12 @@ import threading
 import urllib.parse
 import urllib.request
 
+import sso
+
 MANAGED_FILE = os.environ.get("MANAGED_FILE", "/managed/services.json")
 GRAFANA_URL = os.environ.get("GRAFANA_URL", "http://grafana:3000").rstrip("/")
 PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://prometheus:9090").rstrip("/")
 ADMIN_AUTH = "Basic " + base64.b64encode(f"admin:{os.environ.get('GRAFANA_ADMIN_PASSWORD', '')}".encode()).decode()
-GLOBUS = os.environ.get("GLOBUS_ENABLED", "false").lower() == "true"
 SUPER = {i.split(":")[0].strip().lower() for i in re.split(r"[,;\s]+", os.environ.get("SUPER_ADMINS", "")) if "@" in i}
 ROLES = ("Admin", "Editor", "Viewer")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -39,7 +42,8 @@ UTC = dt.timezone.utc
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 TARGET_RE = re.compile(r"^[A-Za-z0-9.\-]+:[0-9]{1,5}$")
 CHECKS = {"http_2xx": "Answers with HTTP 2xx",
-          "storage_ok": "Answers 2xx and reports \"storage\": \"ok\" (BrainKB graph API /health)"}
+          "storage_ok": "Answers 2xx and reports \"storage\": \"ok\" (BrainKB graph API /health)",
+          "reachable": "Answers at all, also with a login request (401/403): services behind a login"}
 _lock = threading.Lock()
 
 
@@ -51,7 +55,7 @@ def load() -> dict:
             d = json.load(f)
     except FileNotFoundError:
         d = {}
-    for k in ("services", "overrides", "maintenance"):
+    for k in ("services", "overrides", "maintenance", "sso_granted"):
         d.setdefault(k, {})
     return d
 
@@ -82,7 +86,19 @@ def grafana_admin(method: str, path: str, body: dict | None = None):
 
 
 def admin_user(headers) -> dict | None:
-    """The signed-in Grafana user if they are an admin, else None."""
+    """The signed-in user if they are an admin, else None: by their BrainKB sign-in, or their Grafana session."""
+    email = sso.read_session(sso.cookies(headers).get(sso.COOKIE, ""))
+    if email:
+        try:
+            user = grafana_admin("GET", "/api/users/lookup?loginOrEmail=" + urllib.parse.quote(email))
+            if user.get("isGrafanaAdmin"):
+                return user
+            orgs = grafana_admin("GET", f"/api/users/{user['id']}/orgs")
+            if any(o.get("role") == "Admin" for o in orgs):
+                return user
+        except Exception:
+            pass
+        return None
     cookie = headers.get("Cookie", "")
     if "grafana_session" not in cookie:
         return None
@@ -99,6 +115,8 @@ def admin_user(headers) -> dict | None:
 
 
 def signed_in(headers) -> bool:
+    if sso.read_session(sso.cookies(headers).get(sso.COOKIE, "")):
+        return True
     try:
         grafana_get("/api/user", headers.get("Cookie", ""))
         return True
@@ -127,6 +145,8 @@ def check_now(url: str, module: str) -> str:
                 return f"reachable (HTTP {r.status}) but the response does not report \"storage\": \"ok\""
             return f"OK, HTTP {r.status}"
     except urllib.error.HTTPError as e:
+        if module == "reachable" and e.code in (401, 403):
+            return f"OK, asks for a login (HTTP {e.code})"
         return f"answered HTTP {e.code}"
     except Exception as e:
         return f"not reachable from the monitoring server ({type(e).__name__})"
@@ -251,6 +271,7 @@ def view_edit(s: dict | None, msg="", err=False) -> str:
 <div class="row"><div><label>App metrics <small>host:port (Prometheus format)</small></label><input type="text" name="t_app" value="{e(t.get("app", ""))}" placeholder="10.0.1.5:9101"></div>
 <div><label>Host metrics <small>node-exporter host:port</small></label><input type="text" name="t_node" value="{e(t.get("node", ""))}" placeholder="10.0.1.5:9100"></div>
 <div><label>Container metrics <small>cAdvisor host:port</small></label><input type="text" name="t_containers" value="{e(t.get("containers", ""))}" placeholder="10.0.1.5:9102"></div></div>
+<label>Database metrics <small>exporter host:port, e.g. postgres-exporter :9187</small></label><input type="text" name="t_database" value="{e(t.get("database", ""))}" placeholder="10.0.1.5:9187">
 <label>App metrics path <small>default /metrics</small></label><input type="text" name="app_metrics_path" value="{e(s.get("app_metrics_path", ""))}" placeholder="/metrics"></details>
 <div class="actions" style="margin-top:20px"><button>Save and check now</button><a class="btn sec" href="/manage/">Cancel</a></div>
 </form></div>{delete}""", msg, err)
@@ -291,8 +312,13 @@ def view_people(me: dict, msg="", err=False) -> str:
         if login == "admin":
             continue                          # the built-in break-glass account
         fixed = email in SUPER or login in SUPER
-        if fixed:
-            role = '<span class="tag pub">Super admin</span><br><small>set in the deploy config</small>'
+        granted = load()["sso_granted"].get(email)
+        if fixed or granted == "SuperAdmin":
+            why = "set in the deploy config" if fixed else "BrainKB SuperAdmin"
+            role = f'<span class="tag pub">Super admin</span><br><small>{why}</small>'
+            act = ""
+        elif granted:
+            role = f'<span class="tag pub">{e(granted)}</span><br><small>from their BrainKB role</small>'
             act = ""
         else:
             opts = "".join(f'<option{" selected" if u.get("role") == r else ""}>{r}</option>' for r in ROLES)
@@ -304,14 +330,15 @@ def view_people(me: dict, msg="", err=False) -> str:
         age = u.get("lastSeenAtAge") or ""
         seen = "never signed in" if not age or age.startswith("10 years") else f"last seen {e(age)} ago"
         rows.append(f"<tr><td><b>{e(email)}</b><br><small>{seen}</small></td><td>{role}</td><td>{act}</td></tr>")
-    how = ("People sign in with Globus using this email address. Anyone not listed here is refused."
-           if GLOBUS else "People sign in with this email address and a password generated when you add them.")
+    how = ("People sign in with their BrainKB account (Globus). BrainKB SuperAdmins and Admins get in "
+           "automatically; anyone else needs to be listed here, with the email of their BrainKB account."
+           if sso.ENABLED else "People sign in with this email address and a password generated when you add them.")
     return page("People", f"""<h1>People</h1>
 <p class="lead">Who may sign in. {how} <b>Admin</b>: manage services and people. <b>Editor</b>: edit dashboards.
 <b>Viewer</b>: view dashboards.</p>
 <div class="card"><table><tr><th>Email</th><th>Role</th><th></th></tr>{"".join(rows)}</table></div>
 <div class="card"><form method="post" action="/manage/people/add"><div class="row">
-<div><label>Email <small>{"their Globus identity's email" if GLOBUS else "used to sign in"}</small></label>
+<div><label>Email <small>{"of their BrainKB account" if sso.ENABLED else "used to sign in"}</small></label>
 <input type="text" name="email" required placeholder="name@example.org"></div>
 <div><label>Role</label><select name="role">{"".join(f"<option>{r}</option>" for r in ROLES)}</select></div>
 <div style="display:flex;align-items:flex-end"><button>Add person</button></div></div></form></div>""", msg, err)
@@ -332,8 +359,9 @@ def do_people_add(f: dict) -> tuple[str, bool]:
     uid = grafana_admin("POST", "/api/admin/users",
                         {"name": email.split("@")[0], "email": email, "login": email, "password": pw, "OrgId": 1})["id"]
     grafana_admin("PATCH", f"/api/org/users/{uid}", {"role": role})
-    if GLOBUS:
-        return f"Added {email} as {role}. They can now sign in with Globus.", False
+    _forget_sso_grant(email)
+    if sso.ENABLED:
+        return f"Added {email} as {role}. They can now sign in with their BrainKB account.", False
     return f"Added {email} as {role}. Their password (shown once, send it privately): {pw}", False
 
 
@@ -355,6 +383,7 @@ def do_people_role(f: dict, me: dict) -> tuple[str, bool]:
     if u.get("id") == me.get("id") and role != "Admin":
         return "You can't remove your own Admin role; ask another admin.", True
     grafana_admin("PATCH", f"/api/org/users/{u['id']}", {"role": role})
+    _forget_sso_grant(u.get("email"))      # set by an admin now, not by a BrainKB role
     return f"{u.get('email')} is now {role}.", False
 
 
@@ -367,6 +396,119 @@ def do_people_remove(f: dict, me: dict) -> tuple[str, bool]:
         return "You can't remove yourself.", True
     grafana_admin("DELETE", f"/api/admin/users/{u['id']}")
     return f"Removed {u.get('email')}. They can no longer sign in.", False
+
+
+def _forget_sso_grant(email: str | None) -> None:
+    if not email:
+        return
+    with _lock:
+        d = load()
+        if d["sso_granted"].pop(email.lower(), None):
+            save(d)
+
+
+def sso_admit(claims: dict) -> tuple[str | None, str]:
+    """Decide whether the person BrainKB signed in may use monitoring, and give their Grafana account the
+    matching role. Returns (email or None, message for a refusal)."""
+    email = str(claims.get("sub", "")).strip().lower()
+    roles = set(claims.get("roles") or [])
+    grant = "SuperAdmin" if ("SuperAdmin" in roles or email in SUPER) else "Admin" if "Admin" in roles else None
+    try:
+        user = grafana_admin("GET", "/api/users/lookup?loginOrEmail=" + urllib.parse.quote(email))
+    except urllib.error.HTTPError as ex:
+        if ex.code != 404:
+            raise
+        user = None
+    with _lock:
+        d = load()
+        before = d["sso_granted"].get(email)
+        if grant:
+            if not user:
+                uid = grafana_admin("POST", "/api/admin/users", {
+                    "name": claims.get("name") or email.split("@")[0], "email": email, "login": email,
+                    "password": secrets.token_urlsafe(24), "OrgId": 1})["id"]
+            else:
+                uid = user["id"]
+            grafana_admin("PATCH", f"/api/org/users/{uid}", {"role": "Admin"})
+            grafana_admin("PUT", f"/api/admin/users/{uid}/permissions", {"isGrafanaAdmin": grant == "SuperAdmin"})
+            if before != grant:
+                d["sso_granted"][email] = grant
+                save(d)
+            return email, ""
+        if before and user:
+            # Their access came from a BrainKB role they no longer have.
+            grafana_admin("DELETE", f"/api/admin/users/{user['id']}")
+            d["sso_granted"].pop(email, None)
+            save(d)
+            user = None
+    if user:
+        return email, ""
+    return None, (f"{email} has no access to BrainKB monitoring. BrainKB SuperAdmins and Admins get in "
+                  "automatically; ask an admin to add you on the People page.")
+
+
+def handle_sso(h, path: str, qs: dict) -> None:
+    secure = sso.PUBLIC_URL.startswith("https://")
+
+    def respond(code: int, headers: list, body: str = ""):
+        b = body.encode()
+        h.send_response(code)
+        for k, v in headers:
+            h.send_header(k, v)
+        h.send_header("Cache-Control", "no-store")
+        h.send_header("Content-Length", str(len(b)))
+        h.end_headers()
+        if b:
+            h.wfile.write(b)
+
+    def html(code: int, title: str, text: str, extra=()):
+        respond(code, [("Content-Type", "text/html; charset=utf-8"), *extra],
+                page(title, f"<h1>{e(title)}</h1><p>{e(text)}</p><p><a class=\"btn\" href=\"/\">Status page</a> "
+                            f"<a class=\"btn sec\" href=\"/manage/sso/start\">Try again</a></p>"))
+
+    if path == "/manage/sso/check":          # asked by the gateway on every signed-in request
+        email = sso.read_session(sso.cookies(h.headers).get(sso.COOKIE, ""))
+        respond(200, [("X-BrainKB-User", email)] if email else [])
+        return
+    if path == "/manage/sso/logout":
+        respond(303, [("Location", "/"),
+                      ("Set-Cookie", sso.cookie_header(sso.COOKIE, "", 0, secure)),
+                      ("Set-Cookie", sso.cookie_header("grafana_session", "", 0, secure))])
+        return
+    if not sso.ENABLED:
+        respond(303, [("Location", "/login?local=1")])
+        return
+    if path == "/manage/sso/start":
+        try:
+            url = sso.start()
+        except Exception as ex:
+            html(502, "Sign-in is unavailable", f"Could not reach BrainKB's sign-in ({ex}).")
+            return
+        respond(303, [("Location", url),
+                      ("Set-Cookie", sso.cookie_header(sso.PENDING, sso.new_pending(), 900, secure))])
+        return
+    if path == "/manage/sso/callback":
+        if not sso.cookies(h.headers).get(sso.PENDING):
+            html(400, "Sign-in expired", "This sign-in didn't start in this browser, or took too long.")
+            return
+        try:
+            claims = sso.finish(qs.get("code", ""))
+            email, refusal = sso_admit(claims)
+        except Exception as ex:
+            html(502, "Sign-in failed", str(ex), [("Set-Cookie", sso.cookie_header(sso.PENDING, "", 0, secure))])
+            return
+        if not email:
+            html(403, "No access", refusal, [("Set-Cookie", sso.cookie_header(sso.PENDING, "", 0, secure))])
+            return
+        # Back to where they were headed (Grafana's redirect_to cookie, a local path), else the overview.
+        to = urllib.parse.unquote(sso.cookies(h.headers).get("redirect_to", ""))
+        if not to.startswith("/") or to.startswith("//") or to.startswith("/login"):
+            to = "/d/brainkb-status"
+        respond(303, [("Location", to),
+                      ("Set-Cookie", sso.cookie_header(sso.COOKIE, sso.make_session(email), sso.SESSION_SECONDS, secure)),
+                      ("Set-Cookie", sso.cookie_header(sso.PENDING, "", 0, secure))])
+        return
+    respond(404, [])
 
 
 # ---------- actions ----------
@@ -382,7 +524,7 @@ def do_save(f: dict) -> tuple[dict, str, bool]:
     if module not in CHECKS:
         module = "http_2xx"
     targets = {}
-    for k in ("app", "node", "containers"):
+    for k in ("app", "node", "containers", "database"):
         v = f.get(f"t_{k}", "").strip()
         if v:
             if not TARGET_RE.match(v):
@@ -458,6 +600,9 @@ def handle(h, registered_fn, refresh_fn) -> None:
     """Serve one /manage request on BaseHTTPRequestHandler h."""
     path, _, query = h.path.partition("?")
     qs = dict(urllib.parse.parse_qsl(query))
+    if path.startswith("/manage/sso/"):
+        handle_sso(h, path, qs)
+        return
 
     def send(body: str, code: int = 200):
         b = body.encode()
@@ -500,7 +645,7 @@ def handle(h, registered_fn, refresh_fn) -> None:
         if path == "/manage/save":
             s, msg, err = do_save(f)
             if err:
-                send(view_edit(f | {"targets": {k: f.get(f"t_{k}", "") for k in ("app", "node", "containers")}}, msg, True), 400)
+                send(view_edit(f | {"targets": {k: f.get(f"t_{k}", "") for k in ("app", "node", "containers", "database")}}, msg, True), 400)
                 return
             refresh_fn()
             send(view_list(registered_fn(), msg))

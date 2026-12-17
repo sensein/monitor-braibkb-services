@@ -1,5 +1,5 @@
-# BrainKB monitoring agent: runs on every monitored host. Exposes host metrics (node-exporter, :9100) and
-# per-container metrics (cAdvisor, :9102). Keep these ports closed to the internet: only the monitoring stack
+# BrainKB monitoring agent: runs on every monitored host. Exposes host metrics (node-exporter, :9100),
+# per-container metrics (cAdvisor, :9102) and, with --profile postgres, PostgreSQL metrics (:9187). Keep these ports closed to the internet: only the monitoring stack
 # (same host, or the monitoring instance's security group) should reach them.
 name: brainkb-agent
 
@@ -41,3 +41,23 @@ services:
       - "${CADVISOR_PORT:-9102}:8080"
     restart: unless-stopped
     logging: *logging
+
+  # PostgreSQL metrics (:9187), on hosts that run a PostgreSQL: `--profile postgres`, with PG_EXPORTER_* in .env.
+  # Joins the database's Docker network (PG_EXPORTER_NETWORK) and reads only statistics.
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    profiles: [postgres]
+    environment:
+      DATA_SOURCE_URI: ${PG_EXPORTER_HOST:-postgres:5432}/postgres?sslmode=disable
+      DATA_SOURCE_USER: ${PG_EXPORTER_USER:-postgres}
+      DATA_SOURCE_PASS: ${PG_EXPORTER_PASSWORD:-}
+    networks: [database]
+    ports:
+      - "${PG_EXPORTER_PORT:-9187}:9187"
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  database:
+    external: true
+    name: ${PG_EXPORTER_NETWORK:-brainkb-network}

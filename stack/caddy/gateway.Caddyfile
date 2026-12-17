@@ -1,13 +1,39 @@
-# Front door of the monitoring stack (port 3000): the admin page under /manage, Grafana for everything else.
+# Front door of the monitoring stack (port 3000): the admin page and sign-in bridge under /manage, Grafana for
+# everything else.
 {
 	admin off
 	auto_https off
 }
 
 :3000 {
+	# Only the sign-in bridge may say who the visitor is; never trust a client's own header.
+	request_header -X-BrainKB-User
+
 	handle /manage* {
 		reverse_proxy registry:9106
 	}
+
+	# With BrainKB sign-in, Grafana's sign-in page sends people to BrainKB. /login?local=1 keeps the
+	# password form for the built-in admin account (emergencies).
+	@brainkb_login {
+		path /login
+		not query local=1
+		expression `{env.SSO_ENABLED} == "true"`
+	}
+	handle @brainkb_login {
+		redir * /manage/sso/start 303
+	}
+
+	# A visitor with a BrainKB sign-in cookie: ask the bridge who they are, and pass that to Grafana.
+	@signed_in header Cookie *bkb_monitoring=*
+	handle @signed_in {
+		forward_auth registry:9106 {
+			uri /manage/sso/check
+			copy_headers X-BrainKB-User
+		}
+		reverse_proxy grafana:3000
+	}
+
 	handle {
 		reverse_proxy grafana:3000
 	}

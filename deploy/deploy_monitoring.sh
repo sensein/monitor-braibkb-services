@@ -29,8 +29,7 @@ REF=${REF:-main}
 REGISTRY_SSM_PATH=${REGISTRY_SSM_PATH:-/brainkb/monitoring/services}
 SETTINGS_SSM_PATH=${SETTINGS_SSM_PATH:-/brainkb/monitoring/settings}
 GRAFANA_USERS=${GRAFANA_USERS:-}             # who may sign in: "alice@example.org:Admin,bob@example.org:Editor" (default Admin)
-GLOBUS_CLIENT_ID=${GLOBUS_CLIENT_ID:-}       # Globus app (app.globus.org/settings/developers): sign in with Globus
-GLOBUS_CLIENT_SECRET=${GLOBUS_CLIENT_SECRET:-}
+BRAINKB_AUTH_URL=${BRAINKB_AUTH_URL:-}       # BrainKB user-management (e.g. https://usermanagement.brainkb.org): sign in with BrainKB
 
 log() { printf '\033[1m[monitoring]\033[0m %s\n' "$*"; }
 out() { aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
@@ -65,13 +64,12 @@ put_settings() {   # sign-in settings the instance reads at each update
   if [ -n "$GRAFANA_USERS" ]; then
     aws ssm put-parameter --name "$SETTINGS_SSM_PATH/grafana-users" --type String --overwrite --value "$GRAFANA_USERS" >/dev/null
   fi
-  if [ -n "$GLOBUS_CLIENT_ID" ] && [ -n "$GLOBUS_CLIENT_SECRET" ]; then
-    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/globus-client-id" --type String --overwrite --value "$GLOBUS_CLIENT_ID" >/dev/null
-    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/globus-client-secret" --type SecureString --overwrite --value "$GLOBUS_CLIENT_SECRET" >/dev/null
-    log "sign-in: Globus, for the emails in GRAFANA_USERS"
+  if [ -n "$BRAINKB_AUTH_URL" ]; then
+    aws ssm put-parameter --name "$SETTINGS_SSM_PATH/brainkb-auth-url" --type String --overwrite --value "$BRAINKB_AUTH_URL" >/dev/null
+    log "sign-in: BrainKB ($BRAINKB_AUTH_URL); it must allow https://$DOMAIN/manage/sso/callback and the audience monitoring"
   else
-    aws ssm delete-parameters --names "$SETTINGS_SSM_PATH/globus-client-id" "$SETTINGS_SSM_PATH/globus-client-secret" >/dev/null 2>&1 || true
-    log "sign-in: passwords (set GLOBUS_CLIENT_ID and GLOBUS_CLIENT_SECRET for Globus)"
+    aws ssm delete-parameter --name "$SETTINGS_SSM_PATH/brainkb-auth-url" >/dev/null 2>&1 || true
+    log "sign-in: passwords (set BRAINKB_AUTH_URL to sign in with BrainKB)"
   fi
 }
 
@@ -128,7 +126,7 @@ cmd_deploy() {
   local tarball="https://codeload.github.com/$REPO/tar.gz/$REF"
   curl -fsI "$tarball" >/dev/null || { echo "cannot download $tarball (is the repository public and $REF pushed?)" >&2; exit 1; }
 
-  put_settings   # who may sign in, and the Globus client if configured
+  put_settings   # who may sign in, and the BrainKB sign-in address if configured
 
   log "stack $STACK_NAME: $INSTANCE_TYPE in $az, rule priority $RULE_PRIORITY, $DOMAIN"
   aws cloudformation deploy --stack-name "$STACK_NAME" --template-file monitoring-ec2.yaml \

@@ -1,0 +1,3 @@
+# Placeholder: a deploy can mount its own data sources here (EXTRA_DATASOURCES in .env).
+apiVersion: 1
+datasources: []

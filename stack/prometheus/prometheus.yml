@@ -16,10 +16,15 @@ scrape_configs:
   - job_name: registry            # service list and maintenance windows
     static_configs: [{ targets: ["registry:9105"] }]
 
-  - job_name: services            # each service's exporters: node (host), app (requests), containers (cAdvisor)
+  - job_name: services            # each service's exporters: node (host), app (requests), containers (cAdvisor), databases
     file_sd_configs:
       - files: ["/targets/scrape.json"]
         refresh_interval: 30s
+    metric_relabel_configs:
+      # prometheus-fastapi-instrumentator calls the route "handler"; the dashboards use "route"
+      - source_labels: [handler]
+        regex: (.+)
+        target_label: route
 
   - job_name: probes              # health URL of each service, checked from the monitoring stack
     metrics_path: /probe
