@@ -687,6 +687,8 @@ def handle(h, registered_fn, refresh_fn) -> None:
             send(view_list(registered_fn(), msg))
         elif path == "/manage/rename":
             msg = do_rename(f.get("id", ""), f.get("name", ""))
+            refresh_fn()
+            send(view_list(registered_fn(), msg))
         elif path == "/manage/public":
             msg = do_public(f.get("id", ""), f.get("public") == "1")
             refresh_fn()

@@ -42,21 +42,37 @@
   }
   /* public status page: no refresh control (the page refreshes itself); sign-in button in its place */
   [data-testid="public-dashboard-scene-page"] .refresh-picker { display: none; }
-  #brainkb-signin {
+  #brainkb-links { display: inline-flex; }
+  .brainkb-btn {
     display: inline-flex; align-items: center; height: 32px; padding: 0 14px; margin-left: 8px;
     border: 1px solid #257de0; border-radius: 4px; color: #257de0; font-weight: 500; text-decoration: none; white-space: nowrap;
   }
-  #brainkb-signin:hover { background: rgba(37, 125, 224, .08); }
+  .brainkb-btn:hover { background: rgba(37, 125, 224, .08); }
 </style>
 <script id="brainkb-brand-js">
-  // Public status page: put a "Team sign-in" button at the end of the top toolbar.
-  // target=_self makes it a real page load, so the browser goes to the sign-in page, not the public app shell.
+  // Public status page: at the end of the top toolbar, "Team sign-in" for visitors, or "Dashboards" and
+  // "Sign out" for someone already signed in (Grafana answers api/user only with a session).
+  // target=_self makes each a real page load, not a route inside the public app shell.
+  var brainkbSignedIn = fetch("api/user", { credentials: "same-origin" }).then(function (r) { return r.ok; }, function () { return false; });
+  function brainkbLink(id, href, text) {
+    var a = document.createElement("a");
+    a.id = id; a.className = "brainkb-btn"; a.href = href; a.target = "_self"; a.textContent = text;
+    return a;
+  }
   new MutationObserver(function () {
     var bar = document.querySelector("[data-testid=\"public-dashboard-scene-page\"] .refresh-picker");
-    if (!bar || document.getElementById("brainkb-signin")) return;
-    var a = document.createElement("a");
-    a.id = "brainkb-signin"; a.href = "login"; a.target = "_self"; a.textContent = "Team sign-in";
-    bar.parentNode.appendChild(a);
+    if (!bar || document.getElementById("brainkb-links")) return;
+    var box = document.createElement("span");
+    box.id = "brainkb-links";
+    bar.parentNode.appendChild(box);
+    brainkbSignedIn.then(function (yes) {
+      if (yes) {
+        box.appendChild(brainkbLink("brainkb-dashboards", "d/brainkb-status", "Dashboards"));
+        box.appendChild(brainkbLink("brainkb-signout", "logout", "Sign out"));
+      } else {
+        box.appendChild(brainkbLink("brainkb-signin", "login", "Team sign-in"));
+      }
+    });
   }).observe(document.documentElement, { childList: true, subtree: true });
 </script>
   </head>
