@@ -123,7 +123,13 @@ def dashboard(uid, title, panels, templating, desc, links=None):
 
 SEL = 'service=~"$service"'
 RATE = "$__rate_interval"
-NAMED = "* on (service) group_left (name) brainkb_service_info"   # adds the display name to a per-service series
+# One info series per service, the newest: right after a rename (and a Prometheus restart) the old name lingers
+# for a few minutes, and two series for one service would make every join below fail.
+def latest_info(sel=""):
+    return f"(topk by (service) (1, timestamp(brainkb_service_info{sel})) * 0 + 1)"
+
+
+NAMED = f"* on (service) group_left (name) {latest_info()}"   # adds the display name to a per-service series
 
 # ------------------------------------------------------------------ overview (signed-in users)
 y = 0
@@ -220,7 +226,7 @@ status += [
     stat("Newest backup", 20, y, 4, 4, [q(f'brainkb_backup_age_hours{{{SEL}}}', "{{service}}", instant=True)],
          unit="h", decimals=0, text_mode="value_and_name",
          thresholds=[{"color": UP, "value": None}, {"color": WARN, "value": 30}, {"color": DOWN, "value": 36}]),
-    stat("Registered services", 12, y + 4, 12, 4, [q("count(brainkb_service_info)", instant=True)], decimals=0,
+    stat("Registered services", 12, y + 4, 12, 4, [q("count(count by (service) (brainkb_service_info))", instant=True)], decimals=0,
          desc="Services that registered with the monitoring stack."),
 ]
 y += 8
@@ -345,7 +351,8 @@ STATE = f'brainkb:service_state{{{ALL}}}'
 y = 0
 # Only services an admin marked public (on /manage) reach the public page, even in its queries
 # (@ end(): today's visibility and names apply to the whole time range, so history shows for every public service)
-PUB_NAMED = '* on (service) group_left (name) (brainkb_service_info{public="true"} @ end())'
+PUB_INFO = latest_info('{public="true"} @ end()')
+PUB_NAMED = f'* on (service) group_left (name) {PUB_INFO}'
 public = [
     panel("text", "", 0, y, 24, 3, [], options={"mode": "html", "content": (
         '<div style="display:flex;flex-direction:column;justify-content:center;height:100%">'
@@ -413,7 +420,7 @@ public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 12
 PUBLIC = dashboard("brainkb-public", "BrainKB status", public, [], "Public status of BrainKB services.")
 PUBLIC["refresh"] = "1m"
 PUBLIC["time"] = {"from": "now-30d", "to": "now"}
-PUBLIC["annotations"]["list"][1]["expr"] = 'brainkb:service_maintenance == 1 and on (service) (brainkb_service_info{public="true"} @ end())'
+PUBLIC["annotations"]["list"][1]["expr"] = f'brainkb:service_maintenance == 1 and on (service) {PUB_INFO}'
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)

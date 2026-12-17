@@ -165,27 +165,31 @@ STATE_TXT = {0: ("Down", "#dc3c3d"), 1: ("Up", "#0aac23"), 2: ("Maintenance", "#
 
 CSS = """
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
-color:#1f2328;background:#f4f5f5}header{display:flex;align-items:center;justify-content:space-between;
-padding:14px 28px;background:#fff;border-bottom:1px solid #e3e5e8}header img{height:44px}
-header nav a{margin-left:18px;color:#257de0;text-decoration:none;font-weight:500}main{max-width:1100px;margin:28px auto;
-padding:0 20px}h1{font-size:22px;margin:0 0 4px}p.lead{margin:0 0 20px;color:#57606a}
-.card{background:#fff;border:1px solid #e3e5e8;border-radius:8px;padding:20px;margin-bottom:20px}
+color:#24292e;background:#f4f5f5}header{display:flex;align-items:center;justify-content:space-between;
+padding:16px 24px}header img{height:56px;display:block}header nav{display:flex;align-items:center;gap:4px}
+header nav a{padding:6px 12px;border-radius:2px;color:#24292e;text-decoration:none;font-weight:500}
+header nav a:hover{background:rgba(36,41,46,.08)}header nav a.out{margin-left:12px;border:1px solid #1f62e0;color:#1f62e0}
+header nav a.out:hover{background:rgba(31,98,224,.08)}main{max-width:1280px;margin:20px auto 40px;padding:0 24px}
+h1{font-size:22px;font-weight:600;margin:0 0 4px}p.lead{margin:0 0 20px;color:#57606a}
+.card{background:#fff;border:1px solid rgba(36,41,46,.12);border-radius:2px;padding:16px 20px;margin-bottom:20px}
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #eef0f2;
 vertical-align:top}th{font-size:13px;color:#57606a;font-weight:600}td small{color:#57606a}
 .pill{display:inline-block;padding:1px 9px;border-radius:10px;font-size:13px;font-weight:600;color:#fff}
 .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#eef0f2;color:#57606a}
-.tag.pub{background:#e3effc;color:#1b5fae}a.btn,button{display:inline-block;padding:6px 14px;border-radius:6px;
+.tag.pub{background:#e3effc;color:#1b5fae}a.btn,button{display:inline-block;padding:4px 12px;border-radius:2px;font-size:14px;
 border:1px solid #257de0;background:#257de0;color:#fff;font:inherit;font-weight:500;text-decoration:none;cursor:pointer}
 a.btn.sec,button.sec{background:#fff;color:#257de0}button.danger{background:#fff;color:#dc3c3d;border-color:#dc3c3d}
 form.inline{display:inline}label{display:block;font-weight:600;margin:14px 0 4px}label small{font-weight:400;color:#57606a}
 input[type=text],input[type=url],input[type=datetime-local],select,textarea{width:100%;padding:8px 10px;
-border:1px solid #d0d7de;border-radius:6px;font:inherit;background:#fff}.row{display:grid;
+border:1px solid rgba(36,41,46,.3);border-radius:2px;font:inherit;background:#fff}.row{display:grid;
 grid-template-columns:1fr 1fr 1fr;gap:14px}.check{display:flex;gap:8px;align-items:center;margin-top:16px;
 font-weight:600}.msg{padding:10px 14px;border-radius:6px;margin-bottom:16px;background:#e3effc;color:#1b5fae}
-.msg.err{background:#fde8e8;color:#a32222}form.rename{display:flex;gap:6px}form.rename input{width:190px;padding:5px 8px}.actions{display:flex;gap:8px;flex-wrap:wrap}
+.msg.err{background:#fde8e8;color:#a32222}form.rename{display:flex;gap:6px}form.rename input{width:170px;padding:3px 8px}.actions{display:flex;gap:8px;flex-wrap:wrap}
 """
 
 
+# Grafana's sign-out, which also ends the BrainKB sign-in (GF_AUTH_SIGNOUT_REDIRECT_URL -> /manage/sso/logout)
+SIGN_OUT = '<a class="out" href="/logout">Sign out</a>'
 ADMIN_NAV = '<a href="/manage/">Services</a><a href="/manage/people">People</a><a href="/d/brainkb-status">Dashboards</a>'
 
 
@@ -196,7 +200,7 @@ def page(title: str, body: str, msg: str = "", err: bool = False, admin: bool = 
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(title)} · BrainKB monitoring</title>
 <link rel="icon" href="/public/img/fav32.png"><style>{CSS}</style></head><body>
 <header><a href="{"/manage/" if admin else "/"}"><img src="/public/img/brainkb/logo-light.png" alt="BrainKB"></a>
-<nav>{ADMIN_NAV if admin else ""}<a href="/">Public status page</a></nav></header>
+<nav>{ADMIN_NAV if admin else ""}<a href="/">Public status page</a>{SIGN_OUT if admin else ""}</nav></header>
 <main>{note}{body}</main></body></html>"""
 
 
@@ -250,8 +254,8 @@ def view_list(registered: list[dict], msg="", err=False) -> str:
                 f'<button class="sec">Rename</button></form>')
         rows.append(f"""<tr><td><b>{e(s.get("name", sid))}</b><br><small>{e(sid)}</small></td>
 <td>{pill}{maint}</td><td><small>{e(s.get("health_url", "-"))}</small><br><small>{e(CHECKS.get(s.get("probe_module", "http_2xx"), ""))}</small></td>
-<td>{pub}<br>{src}</td><td class="actions">{edit}
-<a class="btn sec" href="/manage/maintenance?id={urllib.parse.quote(sid)}">Maintenance</a></td></tr>""")
+<td>{pub}<br>{src}</td><td><div class="actions">{edit}
+<a class="btn sec" href="/manage/maintenance?id={urllib.parse.quote(sid)}">Maintenance</a></div></td></tr>""")
     table = ("<table><tr><th>Service</th><th>Now</th><th>Checked endpoint</th><th>Visibility</th><th></th></tr>"
              + "".join(rows) + "</table>") if rows else "<p>No services yet.</p>"
     return page("Services", f"""<h1>Monitored services</h1>

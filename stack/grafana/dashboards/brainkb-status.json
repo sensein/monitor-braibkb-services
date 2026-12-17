@@ -100,7 +100,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "brainkb:service_state{service=~\"$service\"} * on (service) group_left (name) brainkb_service_info",
+     "expr": "brainkb:service_state{service=~\"$service\"} * on (service) group_left (name) (topk by (service) (1, timestamp(brainkb_service_info)) * 0 + 1)",
      "legendFormat": "{{name}}",
      "refId": "A",
      "format": "time_series",
@@ -1533,7 +1533,7 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "count(brainkb_service_info)",
+     "expr": "count(count by (service) (brainkb_service_info))",
      "legendFormat": "",
      "refId": "A",
      "format": "time_series",
