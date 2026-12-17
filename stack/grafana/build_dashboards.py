@@ -373,7 +373,7 @@ SINCE = (f'((time() - max_over_time(timestamp(changes({STATE}[2m]) > 0)[30d:1m])
 def col(name, *props):
     return {"matcher": {"id": "byName", "options": name}, "properties": list(props)}
 public.append(panel(
-    "table", "Services", 0, y, 24, 8,
+    "table", "Services", 0, y, 24, 13,      # tall enough for 10 services without scrolling
     [per_service(STATE, "A"), per_service(f'avg_over_time({COUNTED}[30d]) * 100', "B"),
      per_service(f'sum_over_time((1 - {COUNTED})[30d:1m]) * 60', "C"), per_service(SINCE, "D")],
     "Checked every 30 seconds. Uptime and downtime cover the last 30 days and leave out planned maintenance.",
@@ -399,8 +399,8 @@ public.append(panel(
                          "indexByName": {"name": 0, "Value #A": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4},
                          "renameByName": {"name": "Service", "Value #A": "Status", "Value #B": "Uptime (30 days)",
                                           "Value #C": "Downtime (30 days)", "Value #D": "In this state for"}}}]))
-y += 8
-public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 9,
+y += 13
+public.append(panel("state-timeline", "Availability, last 30 days", 0, y, 24, 12,
                     [q(f'{STATE} {PUB_NAMED}', "{{name}}", interval="5m")],
                     "Green up, red down, violet maintenance, gray no data.",
                     fieldConfig={"defaults": {"mappings": STATE_MAP, "color": {"mode": "thresholds"},
